@@ -345,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
     telemetry_parser = subparsers.add_parser(
         "telemetry",
         parents=[common_options],
-        help="Agent telemetry protocol: knapsack snapshots and zero-token diffs",
+        help="Agent telemetry protocol: knapsack snapshots and graph deltas",
     )
     telemetry_subs = telemetry_parser.add_subparsers(dest="telemetry_action")
     snap_p = telemetry_subs.add_parser(

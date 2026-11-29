@@ -39,7 +39,7 @@ Ether solves this through a **"Smart Adapter / Simple Core"** architecture:
 │  - VectorIndex (sqlite-vec vec0 Offline Embeddings & Semantic Search)  │
 │  - Temporal State Decay (TTL Windows: confirmed -> flapping -> stale)   │
 │  - Invariant Identity Anchoring (TLS/SSH/Favicon Cryptographic Hashes) │
-│  - GraphTelemetryCompiler (Knapsack Token Budgeting & Zero-Token Diffs)│
+│  - GraphTelemetryCompiler (Knapsack Token Budgeting & Graph Deltas)    │
 │  - GraphAnalyticsEngine (Attack Paths, Blast Radius, Centrality)       │
 ├────────────────────────────────────────────────────────────────────────┤
 │                     PLUGGABLE TOOL ADAPTERS (tools/*)                  │
@@ -75,12 +75,12 @@ Ether treats cybersecurity operations through the lens of supervisory runtime de
 | **Filesystem & Inodes** | Deterministic `GraphStore` (SQLite WAL) | Mathematical Primary Identity Keys (PIK) hash into deterministic SHA-256 Node IDs ($H(\text{schema} + \text{sorted\_pik})$), guaranteeing idempotent upserts and relational integrity. |
 | **Access Control & Security Rings** | `ActionGateway` & `GatePolicy` | Policy enforcement: `GatePolicy.SAFE` (SSRF defense, link-local & cloud IMDS blocking, CIDR boundaries) vs `GatePolicy.UNRESTRICTED` (unconstrained execution for authorized red-teams). |
 | **Hardware Migration & Anchoring** | Invariant Cryptographic Anchoring | Decouples volatile IPs from logical services via TLS (`tls:<sha256>`), SSH (`ssh:<fingerprint>`), and Favicon (`favicon:<hash>`) fingerprints, auto-wiring cross-IP migration edges. |
-| **Concurrency & Contention Control** | Async Write Queue & Read Pool | Single-writer serialization queue daemon buffering 50+ concurrent agents with adaptive batching (50 ops or 25ms), plus read connection pool (`PRAGMA query_only = ON`). |
+| **Concurrency & Contention Control** | Async Write Queue & Read Pool | Single-writer serialization queue daemon buffering many concurrent agents with adaptive batching (50 ops or 25ms), plus read connection pool (`PRAGMA query_only = ON`). |
 | **Temporal Confidence Engine** | State Decay TTL Windows | Automatically transitions finding confidence from `confirmed` $\to$ `flapping` $\to$ `stale` based on observation timestamps. |
-| **Embedded Acceleration** | Zero-Egress Vector Memory (`sqlite-vec`) | Two-tier 384-dimensional unit vector engine (Tier 1 deterministic feature hashing, Tier 2 ONNX promotion) for sub-millisecond semantic search without remote egress. |
+| **Embedded Acceleration** | Zero-Egress Vector Memory (`sqlite-vec`) | Two-tier 384-dimensional unit vector engine (Tier 1 deterministic feature hashing, Tier 2 ONNX promotion) for low-millisecond semantic search without remote egress. |
 | **Architectural Drift & Compliance** | Deterministic Drift Engine (`ether.drift`) | Computes normalized scalar drift scores ($D \in [0.0, 1.0]$) via Jaccard topological distance ($D_{topo} = 1 - \frac{|E \cap O|}{|E \cup O|}$) and strict version auditing. |
 | **System Calls & IPC** | Model Context Protocol & SDK | Headless interfaces for userland consumers (AI agents, operators, CLI, custom applications). |
-| **Audit Subsystem & dmesg** | Append-Only Event Log & Zero-Token Diffs | Cryptographic audit trail and set-theoretic delta computation ($\Delta = S_{t+1} \setminus S_t$) eliminating 98% of LLM context window bloat. |
+| **Audit Subsystem & dmesg** | Append-Only Event Log & Graph Deltas | Cryptographic audit trail and set-theoretic delta computation ($\Delta = S_{t+1} \setminus S_t$) returning only changed findings. |
 
 ---
 
@@ -115,7 +115,7 @@ graph TD
 * **Session**: A specific thread of investigation within a workspace isolating findings, active background processes, and action history.
 * **Entity Graph**: A persistent directed graph representing the current target state for a session. Built using parent-child edges and semantic association links.
 * **Event Log**: An append-only, immutable audit trail of every executed tool action, raw shell command, and generated finding. Ensures full forensic reproducibility.
-* **Zero-Token Diff**: The set-theoretic delta ($\Delta = S_{t+1} \setminus S_t$) returned to AI agents, eliminating the need to consume LLM context windows on raw console noise.
+* **Graph Delta**: The set-theoretic delta ($\Delta = S_{t+1} \setminus S_t$) returned to AI agents, eliminating the need to consume LLM context windows on raw console noise.
 * **Vector Memory & Finding RAG**: Embedded 384-dimensional offline semantic vector embeddings (`sqlite-vec` virtual table `vec_findings`) enabling natural language similarity search and task-directed context retrieval.
 
 ---

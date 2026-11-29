@@ -8,7 +8,7 @@ This document records authoritative, reproducible performance benchmarks validat
 
 ## 1. Execution & Query Latencies
 
-Measures end-to-end command latency, database query overhead, and sub-millisecond vector similarity search in production-configured sessions.
+Measures end-to-end command latency, database query overhead, and low-millisecond vector similarity search in production-configured sessions.
 
 | Benchmark / Operation | Metric / Percentile | Target / Ceiling | Status |
 | :--- | :--- | :--- | :---: |
@@ -24,7 +24,7 @@ Measures SQLite WAL ingestion throughput, exact-ownership transactional batch co
 
 | Benchmark / Subsystem | Measured Rate | Operational Guarantee | Status |
 | :--- | :--- | :--- | :---: |
-| **Concurrent WAL Ingestion** | **2,266.4 upserts/sec** (1,000 entities, 10 workers, 0.441s; prior baseline 1,753.2/s) | $\ge$ 1,200 entities/sec hard floor | **PASS** |
+| **Concurrent WAL Ingestion** | **1,800–2,300 upserts/sec** (run-dependent; 2,266.4/s on 2026-11-23, 1,787–1,912/s on runs 4–6) | $\ge$ 1,200 entities/sec hard floor | **PASS** |
 | **Batch Ingestion Throughput** | **3,171.5 entities/sec** (2,000 nodes in 0.63s) | $\ge$ 2,000 entities/sec | **PASS** |
 | **Streaming Output Spooling** | **206,169 lines/sec** (10,000 lines in 0.048s) | $\ge$ 50,000 lines/sec (64KB chunks) | **PASS** |
 | **Schema Normalization & PIK Hashing** | **47,159 findings/sec** (10,000 models in 0.21s) | Deterministic SHA-256 generation | **PASS** |
@@ -45,14 +45,14 @@ Validates process isolation, ring buffer caps, and strict heap boundedness under
 
 ## 4. Security Boundary & Isolation Invariants
 
-Evaluates engine-level security guardrails, sandbox containment, and tamper-evident audit logging.
+Evaluates engine-level security guardrails, policy enforcement, and tamper-evident audit logging.
 
 | Security Seam / Invariant | Verified Capability | Test Verification Method | Status |
 | :--- | :--- | :--- | :---: |
-| **SSRF & IMDS Containment (`SAFE` Policy)** | 100% block rate on HTTP 302 redirects to `169.254.169.254`, IPv6 equivalents, hex/octal evasion, and DNS rebinding | Automated adversarial bypass suite | **PASS** |
+| **SSRF & IMDS Blocking (`SAFE` Policy)** | 14/14 adversarial cases blocked: HTTP 302 redirects to `169.254.169.254`, IPv6 equivalents, and hex/octal evasion. DNS rebinding and tool-internal resolution are out of scope; `SAFE` is a guardrail, not a sandbox | Automated adversarial bypass suite | **PASS** |
 | **Child Subprocess Secret Scrubbing** | Zero leaked environment secrets (`ETHER_*`, `AWS_*`, `OPENAI_*`, `SSH_*`, lowercase variants) | Inspect active child process `/proc` environment | **PASS** |
 | **Prompt Injection Boundary** | Neutralizes unescaped closing tags (`</untrusted_scan_output>` $\to$ `<\/untrusted_scan_output>`) | Structural XML sandbox fuzzing | **PASS** |
-| **Adversarial Stream Crash Immunity** | 0.00% crash rate across 648 hostile input streams (36 adapters $\times$ 18 streams: broken ANSI, null bytes, truncated JSON, 20K floods) | Universal parser fuzzing matrix | **PASS** |
+| **Adversarial Stream Crash Resilience** | 0.00% crash rate across 648 hostile input streams (36 adapters $\times$ 18 streams: broken ANSI, null bytes, truncated JSON, 20K floods) | Universal parser fuzzing matrix | **PASS** |
 | **Forensic Audit Integrity** | 100% detection of 1-byte log tampering; sealed sessions enforce `PermissionError` immutability | SHA-256 block hash chaining & gzip compaction | **PASS** |
 
 ---
@@ -63,8 +63,8 @@ Measures LLM context efficiency and data volume reduction achieved by Ether's di
 
 | Telemetry Stream | Data Volume / Payload | Context Efficiency Impact |
 | :--- | :--- | :--- |
-| **Raw Terminal Stream** | 50,000+ tokens per scan | Context window saturation, prompt injection vulnerability |
-| **Ether Set-Theoretic Diff ($\Delta = S_{t+1} \setminus S_t$)** | **0 net tokens** on unchanged state | **> 98.4% token reduction** across repeated agent reasoning cycles |
+| **Raw Terminal Stream** | Uncapped raw text | Context window saturation, prompt injection vulnerability |
+| **Ether Set-Theoretic Diff ($\Delta = S_{t+1} \setminus S_t$)** | Unchanged state is not resent | Diff payload is measured per run; token savings are a target, not a claim (see [claims](../claims.md)) |
 
 ---
 

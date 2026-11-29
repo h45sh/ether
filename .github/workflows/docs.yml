@@ -1,0 +1,42 @@
+name: Docs
+
+on:
+  push:
+    branches: ["main", "dev"]
+    paths:
+      - "README.md"
+      - "ROADMAP.md"
+      - "CHANGELOG.md"
+      - "docs/**"
+      - "src/ether/**/*.py"
+      - "scripts/check_docs_claims.py"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    branches: ["main", "dev"]
+    paths:
+      - "README.md"
+      - "ROADMAP.md"
+      - "CHANGELOG.md"
+      - "docs/**"
+      - "src/ether/**/*.py"
+      - "scripts/check_docs_claims.py"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  claims:
+    name: Claims Ledger & Roadmap Taxonomy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check retired claims and roadmap structure
+        run: python3 scripts/check_docs_claims.py

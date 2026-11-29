@@ -31,7 +31,7 @@ An isolated, headless asynchronous runtime context supervising child process lif
 _Avoid_: Terminal session, workspace run, shell job, task
 
 **Action Gateway**:
-The authoritative perimeter security boundary that validates targets, enforces CIDR scope containment, and blocks metadata/SSRF destinations prior to process launch.
+The authoritative perimeter security boundary that validates targets, enforces CIDR scope containment, and blocks metadata/SSRF destinations presented at launch prior to process start.
 _Avoid_: Firewall, router, proxy, permission checker
 
 **Gate Policy**:
@@ -68,14 +68,14 @@ _Avoid_: Audit trail, transaction log, history table
 
 ---
 
-## Agent Telemetry & Protocol (Epoch 2)
+## Agent Telemetry & Protocol
 
 **Action-Scoped Diff**:
 The set-theoretic delta ($\Delta_{action} = S_{action\_end} \setminus S_{action\_start}$) representing nodes and edges created or updated specifically by a distinct execution `action_id`, eliminating clock drift and concurrency races.
 _Avoid_: Timestamp delta, poll diff, interval scan
 
 **Agent Telemetry Protocol**:
-The structured communication layer (over MCP) that presents token-budgeted graph snapshots, zero-token deltas, and supervised tool execution to autonomous AI agents.
+The structured communication layer (over MCP) that presents token-budgeted graph snapshots, graph deltas, and supervised tool execution to autonomous AI agents.
 _Avoid_: Agent API, bot bridge, AI driver
 
 **Session Binding**:
@@ -92,7 +92,7 @@ _Avoid_: Hybrid polling, timeout detach, deferred execution
 
 ---
 
-## Temporal Graph Decay & Identity Invariance (Epoch 2)
+## Temporal Graph Decay & Identity Invariance
 
 **Confidence Decay Window**:
 A bounded time interval (`ttl_seconds`) during which an entity finding remains in a `confirmed` status before transitioning to `flapping` or `stale`.
@@ -116,7 +116,7 @@ _Avoid_: Fingerprint key, identity token, cert hash
 
 ---
 
-## Vector Memory & Finding RAG (Epoch 2)
+## Vector Memory & Finding RAG
 
 **vec0 Virtual Table**:
 A native SQLite virtual table engine provided by `sqlite-vec` enabling in-process cosine, L2, and dot-product vector search directly over 384-dimensional finding embeddings.
@@ -136,7 +136,7 @@ _Avoid_: Document search, semantic lookup, finding search
 
 ---
 
-## Substrate Optimizations & Drift Analytics (Epoch 3)
+## Substrate Optimizations & Drift Analytics
 
 **Architectural Drift**:
 The measured structural divergence between an observed entity graph and a verified baseline specification, expressed as discrepancy findings across network surfaces, services, and endpoints.
@@ -159,7 +159,7 @@ An append-only, tamper-evident JSONL ledger (`AuditRecord`) linking each supervi
 _Avoid_: Action history, command log, tracking file, audit dump
 
 **Scope Validator**:
-A high-leverage RadixTrie-backed network boundary engine in `ActionGateway` that enforces strict CIDR containment and permanently neutralizes cloud metadata/IMDS destinations under `GatePolicy.SAFE`.
+A high-leverage RadixTrie-backed network boundary engine in `ActionGateway` that enforces strict CIDR containment and blocks cloud metadata/IMDS destinations presented at launch under `GatePolicy.SAFE`.
 _Avoid_: Network filter, IP checker, range checker
 
 **Write Queue Worker**:

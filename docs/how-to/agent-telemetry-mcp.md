@@ -7,13 +7,13 @@ This guide details how autonomous AI agents, LLM reasoning loops, and developer 
 ## 1. Architectural Problem: Context Window Exhaustion
 
 In traditional setups, giving an AI agent bash access to security tools produces catastrophic context window failure:
-* A single `nmap -sV` or `nuclei` run can dump **10,000 to 50,000 tokens** of terminal noise.
-* Agents lose track of previous findings, hallucinate syntax, and hit LLM context limits within 2–3 turns.
+* A single `nmap -sV` or `nuclei` run can dump far more terminal noise than an agent needs.
+* Agents lose track of previous findings, hallucinate syntax, and hit context limits after a few turns.
 * Security risks: Raw tool stdout can contain adversarial prompt injection payloads from target HTTP headers or TLS certificates.
 
 ### Ether's Solution: The Agent Telemetry Protocol
 Ether treats security tools as reactive telemetry emitters and presents the agent with two low-token abstractions:
-1. **Zero-Token Set-Theoretic Diffs**: After an action runs, Ether computes $\Delta = S_{t+1} \setminus S_t$ and returns only new or updated findings (0 tokens spent on unchanged graph state or raw terminal noise).
+1. **Set-Theoretic Graph Deltas**: After an action runs, Ether computes $\Delta = S_{t+1} \setminus S_t$ and returns only new or updated findings (unchanged graph state is not resent).
 2. **Offline Finding RAG & Knapsack Budgeting**: State snapshots are compressed using 0/1 knapsack dynamic programming under a strict token ceiling (e.g. 4000 tokens), dynamically augmented with semantically related findings retrieved via `sqlite-vec`.
 
 ---
@@ -146,7 +146,7 @@ Inspect deep relational connections and incident edges for a specific finding no
 * **Returns:** Entity finding details and all parent/child/association edges.
 
 #### 6. `get_diff`
-Retrieve the zero-token set-theoretic delta envelope ($\Delta = S_{t+1} \setminus S_t$) for an action or baseline timestamp.
+Retrieve the set-theoretic graph delta envelope ($\Delta = S_{t+1} \setminus S_t$) for an action or baseline timestamp.
 * **Arguments:**
   * `session_id` (str, optional): Target session ID.
   * `action_id` (str, optional): Filter changes produced by a specific action execution run.
@@ -307,7 +307,7 @@ async def agent_reasoning_step(store: GraphStore, session_id: str, current_objec
     print(f"Loaded {len(snapshot['budgeted_findings'])} budgeted findings.")
     print(f"RAG retrieved {len(snapshot['rag_findings'])} contextually relevant findings.")
 
-    # 2. After tool execution, query action-scoped delta (zero-token diff)
+    # 2. After tool execution, query action-scoped delta (graph delta)
     diff = await compiler.compute_graph_diff(action_id="act-12345")
     print(f"Delta: +{len(diff['added_nodes'])} nodes, ~{len(diff['updated_nodes'])} updated.")
 
@@ -383,7 +383,7 @@ Once connected to Ether via MCP, give your agent natural language objectives:
 > *"Connect to Ether and perform initial reconnaissance against target domain scanme.nmap.org. First execute http_probe, check the graph for endpoints, and then search for open technologies."*
 - **Agent Action Flow:**
   1. `execute_tool(tool_name="http_probe", target="https://scanme.nmap.org")`
-  2. `get_diff(action_id=...)` -> Agent receives zero-token delta of new endpoints and technologies.
+  2. `get_diff(action_id=...)` -> Agent receives graph delta of new endpoints and technologies.
   3. `search_findings_semantic(query="web servers and API endpoints")` -> Agent pinpoints relevant services.
 
 ### Scenario 2: Targeted Vulnerability Verification

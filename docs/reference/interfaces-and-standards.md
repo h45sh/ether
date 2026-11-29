@@ -18,7 +18,7 @@ All three interfaces share the same underlying deep modules (`EtherSettings`, `T
 | **Tool Inspection** | `get_tool_info(tool_name)` | `ether tool info <name>` | `ether.registry.get_tool_summary(name)` |
 | **One-Shot Execution** | `execute_tool(tool, target, profile="fast")` | `ether run <tool> <target> --profile fast --timeout 60` | `await ether.run(tool, target, profile="fast")` |
 | **Pipeline Chaining** | `execute_pipeline(expression)` | `ether pipeline run "<expr>"` | `await ether.pipeline(expr)` |
-| **Zero-Token Diff** | `get_diff(action_id=...)` | `ether telemetry diff <session_id>` | `await ether.diff(action_id=...)` |
+| **Graph Delta** | `get_diff(action_id=...)` | `ether telemetry diff <session_id>` | `await ether.diff(action_id=...)` |
 | **Token-Budgeted Snapshot** | `get_telemetry_snapshot(token_budget=4000)` | `ether telemetry snapshot <session_id>` | `await ether.snapshot(token_budget=4000)` |
 | **Graph Query** | `query_graph(schema_type=..., include_edges=False)` | `ether graph list-nodes [session_id]` / `ether graph tree` | `await ether.query(...)` / `await ether.graph()` |
 | **Session & Ops** | `manage_session`, `abort_action` | `ether session use <id>`, `ether status`, `ether ps`, `ether kill <id>`, `ether report` | `Ether.open(...)` |

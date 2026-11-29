@@ -20,7 +20,7 @@ class VectorEmbeddingEngine:
 
     Uses a deterministic feature-hashing algorithm (token unigrams, bigrams, and character
     trigrams with SHA-256 random projections and L2 normalization). Guarantees zero network
-    egress, zero external model downloads, and sub-millisecond execution.
+    egress, zero external model downloads, and low-millisecond execution.
     """
 
     DIMENSION: int = 384

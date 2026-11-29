@@ -7,7 +7,7 @@ By the end of this 10-minute tutorial, you will know how to:
 2. Create an isolated investigation session in the SQLite WAL graph.
 3. Supervise and execute a reconnaissance scan.
 4. Inspect discovered entities and run offline semantic vector search.
-5. Extract token-budgeted AI agent telemetry and zero-token diffs.
+5. Extract token-budgeted AI agent telemetry and graph deltas.
 6. Export a password-protected, encrypted forensic archive.
 
 ---
@@ -176,9 +176,9 @@ Rank  Distance  Schema Type      Node ID       Summary
 
 ---
 
-## Step 6: Extract AI Telemetry & Zero-Token Diffs (`ether telemetry`)
+## Step 6: Extract AI Telemetry & Graph Deltas (`ether telemetry`)
 
-When AI agents interact with security tools, sending raw console logs consumes tens of thousands of tokens. Ether provides two zero-waste abstractions:
+When AI agents interact with security tools, sending raw console logs can consume far more context than the findings warrant. Ether provides two compact abstractions:
 
 ### A. Extract a Token-Budgeted State Snapshot:
 ```bash
@@ -186,11 +186,11 @@ ether telemetry snapshot "$SESSION" --budget 1000
 ```
 Ether uses a knapsack budgeting algorithm to pack the highest-priority graph findings into a compact JSON telemetry envelope under your exact token budget.
 
-### B. Extract a Zero-Token Set-Theoretic Delta:
+### B. Extract a Set-Theoretic Graph Delta:
 ```bash
 ether telemetry diff "$SESSION"
 ```
-Returns only what changed since the baseline timestamp ($\Delta = S_{t+1} \setminus S_t$), eliminating 98% of redundant LLM context usage!
+Returns only what changed since the baseline timestamp ($\Delta = S_{t+1} \setminus S_t$), so the agent reads the delta instead of the transcript.
 
 ---
 

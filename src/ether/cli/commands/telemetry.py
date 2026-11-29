@@ -33,7 +33,7 @@ async def handle_telemetry_snapshot(args: Any, context: CliContext) -> int:
 
 
 async def handle_telemetry_diff(args: Any, context: CliContext) -> int:
-    """Compute zero-token semantic graph delta by action_id or since a baseline timestamp."""
+    """Compute set-theoretic graph delta by action_id or since a baseline timestamp."""
     session_id = getattr(args, "session_id", None)
     baseline = getattr(args, "baseline", None)
     action_id = getattr(args, "action_id", None)

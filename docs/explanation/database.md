@@ -27,7 +27,7 @@ Ether’s storage architecture is engineered to solve a core challenge in cybers
 2. **Deterministic Entity Graph**: Security findings from disparate tools (`nmap`, `gobuster`, `nikto`, `whois`) are normalized and merged into a unified node graph using deterministic **Primary Identity Keys (PIKs)** and SHA-256 hashing.
 3. **Idempotent Upsert & Non-Destructive Merging**: Subsequent scans against the same target update existing nodes rather than creating duplicate records, intelligently merging payload properties.
 4. **Append-Only Event Sourcing**: Every tool execution, shell command, and finding is permanently recorded in an immutable `event_log` table, providing a complete audit trail and full session replayability.
-5. **Embedded Vector Memory (`sqlite-vec`)**: Discovered services, web endpoints, technologies, and vulnerabilities are automatically indexed into 384-dimensional vector space (`vec0` virtual table) for sub-millisecond offline semantic similarity search and task-directed RAG.
+5. **Embedded Vector Memory (`sqlite-vec`)**: Discovered services, web endpoints, technologies, and vulnerabilities are automatically indexed into 384-dimensional vector space (`vec0` virtual table) for low-millisecond offline semantic similarity search and task-directed RAG.
 6. **Temporal State Decay & Invariant Anchoring**: Nodes automatically transition across confidence states (`confirmed` -> `flapping` -> `stale`) based on TTL windows, while logical service identity is decoupled from volatile IPs via persistent cryptographic fingerprints (TLS cert SHA-256, SSH host keys).
 
 ---
@@ -47,7 +47,7 @@ Ether manages database files across distinct locations depending on operational 
 
 * **Uniform Runtime Database (`~/.ether/ether.db`)**: Created automatically on first launch in the user's unified application directory (mode `0o600`), regardless of which directory Ether is launched from.
 * **Custom Database Override (`ether --db <path>`)**: Allows operators to bind Ether to a specific database file for engagement isolation.
-* **Transient Testing (`:memory:`)**: All unit and integration test suites run against isolated in-memory databases with sub-millisecond setup and teardown.
+* **Transient Testing (`:memory:`)**: All unit and integration test suites run against isolated in-memory databases with fast setup and teardown.
 * **Connection Lifecycle & Integrity Pragmas**:
   Connection management is encapsulated via `GraphStore.connection()`. Every active connection enforces security, concurrency, and durability pragmas:
   ```sql
@@ -281,7 +281,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS vec_findings USING vec0(
 
 ## 5. Vector Memory & Finding RAG Engine
 
-Ether embeds `sqlite-vec` directly inside SQLite to provide sub-millisecond offline finding retrieval with zero network egress and zero external API dependencies.
+Ether embeds `sqlite-vec` directly inside SQLite to provide low-millisecond offline finding retrieval with zero network egress and zero external API dependencies.
 
 1. **Deterministic Vector Generation**:
    `VectorEmbeddingEngine` maps the finding's `.to_semantic_text()` output into a 384-dimensional unit vector ($||v||_2 = 1.0$) via multi-hash signed random projections (3 projections per unigram, 2 per bigram, 4-grams for subword robustness).
@@ -360,7 +360,7 @@ Ether solves this through an in-memory asynchronous serialization queue and dedi
 
 ### Key Concurrency Mechanics:
 1. **Single-Writer Worker Task**: A single persistent background coroutine (`_writer_loop`) owns the exclusive write connection, completely serializing write transactions and eliminating SQLite lock contention.
-2. **Adaptive Transaction Batching**: The worker batches pending write operations—committing either every **50 operations** or every **25ms window** inside a single `BEGIN IMMEDIATE ... COMMIT` block—increasing write throughput by up to 20x under heavy load.
+2. **Adaptive Transaction Batching**: The worker batches pending write operations—committing either every **50 operations** or every **25ms window** inside a single `BEGIN IMMEDIATE ... COMMIT` block—improving write throughput under heavy load.
 3. **Per-Caller Completion Futures**: Every enqueued write operation is paired with an `asyncio.Future`, allowing callers to await durable completion with full sequential consistency and immediate exception bubbling.
 4. **Isolated Read Connection Pool**: Read operations (`get_all_nodes`, `search_findings`, `list_sessions`) acquire connections from an asynchronous connection pool configured with `PRAGMA query_only = ON;` and `busy_timeout = 5000`, guaranteeing that readers never wait on serialized write queues.
 5. **Graceful Drain on Teardown**: Calling `await store.close()` cleanly drains all pending operations in the write queue and resolves all outstanding caller futures before closing write and read connections.

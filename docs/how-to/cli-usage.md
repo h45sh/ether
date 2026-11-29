@@ -201,7 +201,7 @@ ether graph import session.enc --passphrase "StrongPassword123!" --session-id <N
 
 ## 7. Agent Telemetry Protocol (`ether telemetry`)
 
-The Agent Telemetry Protocol exposes token-budgeted graph snapshots and zero-token diffs designed for autonomous AI agents (Cursor, Claude, Swarms):
+The Agent Telemetry Protocol exposes token-budgeted graph snapshots and graph deltas designed for autonomous AI agents (Cursor, Claude, Swarms):
 
 ### A. Token-Budgeted State Snapshots
 Compile a point-in-time snapshot utilizing dynamic programming 0/1 knapsack budgeting to fit findings into a strict LLM token window:
@@ -217,7 +217,7 @@ ether telemetry snapshot <SESSION_ID> --max-tokens 2000 --entity <NODE_ID>
 ether telemetry snapshot <SESSION_ID> --objective "Find exploitable web vulnerabilities on port 80" --json
 ```
 
-### B. Zero-Token Set-Theoretic Diffs
+### B. Set-Theoretic Graph Deltas
 Query incremental graph deltas ($\Delta = S_{t+1} \setminus S_t$) to eliminate LLM context bloat:
 
 ```bash
@@ -277,7 +277,7 @@ ether mcp --transport sse --port 8000
 * `read_action_log`: Read recent spooled execution log lines for an action.
 * `query_graph`: Query typed finding entities and attributes from the graph.
 * `inspect_entity`: Fetch detailed attributes, PIK, and incident edges for a node.
-* `get_diff`: Retrieve zero-token delta envelope for an action or baseline timestamp.
+* `get_diff`: Retrieve graph delta envelope for an action or baseline timestamp.
 * `search_findings_semantic`: Natural language vector search via `sqlite-vec`.
 * `get_attack_path`: Compute shortest directed multi-hop attack path between two entity nodes.
 * `get_blast_radius`: Calculate transitive compromise blast radius up to a maximum hop depth.

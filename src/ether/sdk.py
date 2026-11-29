@@ -176,7 +176,7 @@ class Ether:
         action_id: Optional[str] = None,
         session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Compute zero-token set-theoretic graph delta."""
+        """Compute set-theoretic graph delta."""
         sid = session_id or self.session_id or ""
         compiler = GraphTelemetryCompiler(self.store, sid, execution_session=self.exec_session)
         return await compiler.compute_graph_diff(action_id=action_id)

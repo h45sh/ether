@@ -16,6 +16,8 @@
 
 *Ether operates as a deterministic process supervisor and reactive telemetry engine for cybersecurity operations—supervising CLI processes, normalizing streaming stdout/stderr into typed findings, and maintaining a live, event-sourced entity graph without UI bloat.*
 
+*Read the manifesto: [The Substrate Beneath Security Tools](docs/blog/the-substrate.md) · Every public number is audited in the [claim ledger](docs/claims.md).*
+
 </div>
 
 ---
@@ -23,8 +25,8 @@
 ## What is Ether?
 
 Security tools like `nmap`, `nuclei`, `ffuf`, and `gobuster` are essential, but orchestrating them in modern workflows or autonomous AI agent loops is notoriously fragile:
-- **Unstructured Terminal Noise:** Tools spew tens of thousands of lines of terminal ANSI garbage. Parsing stdout line-by-line in ad-hoc bash scripts breaks easily.
-- **LLM Context Window Exhaustion:** AI agents executing raw bash subshells burn through 50,000+ tokens per scan, lose state across commands, and suffer from hallucinations.
+- **Unstructured Terminal Noise:** Tools spew unstructured ANSI garbage. Parsing stdout line-by-line in ad-hoc bash scripts breaks easily.
+- **LLM Context Window Exhaustion:** AI agents executing raw bash subshells burn context on raw terminal output, lose state across commands, and suffer from hallucinations.
 - **No Unified World State:** Discovered entities (hosts, ports, URLs, CVEs) are trapped in disparate text files without a shared relational model.
 - **Prompt Injection Risks:** Raw scanner output from untrusted targets can contain prompt injection attacks targeting LLM agents.
 
@@ -46,8 +48,8 @@ To understand Ether, consider the role of a traditional supervisory runtime: it 
 | **Filesystem & Inodes** (ext4, deterministic paths) | **Deterministic GraphStore**: SQLite WAL engine indexing findings by deterministic SHA-256 **Primary Identity Keys (PIK)** ($H(\text{schema} + \text{sorted\_pik})$). |
 | **Security Rings / Access Controls** | **Dual GatePolicy Seam**: Engine-level enforcement of `GatePolicy.SAFE` (SSRF/IMDS blocking, CIDR boundaries) vs `GatePolicy.UNRESTRICTED` (unconstrained execution for red-teams). |
 | **Hardware State Invariance & Migration** | **Cryptographic Identity Anchoring & Temporal Decay**: Decouples volatile IPs via cryptographic fingerprints (`tls:`, `ssh:`, `favicon:`) and decays stale states (`confirmed` $\to$ `flapping` $\to$ `stale`). |
-| **Embedded Hardware Acceleration** | **Zero-Egress Vector Memory (`sqlite-vec`)**: Embedded 384-dimensional unit vector engine for sub-millisecond semantic search without external model downloads or API egress. |
-| **System Audit & Forensic Log** | **Cryptographic Forensic Auditing (`ForensicLogManager`)**: Append-only event sourcing with SHA-256 hash chaining, automatic session-close gzip compaction, and set-theoretic graph deltas ($\Delta = S_{t+1} \setminus S_t$) cutting agent token usage by 98%. |
+| **Embedded Hardware Acceleration** | **Zero-Egress Vector Memory (`sqlite-vec`)**: Embedded 384-dimensional unit vector engine for low-millisecond semantic search without external model downloads or API egress. |
+| **System Audit & Forensic Log** | **Cryptographic Forensic Auditing (`ForensicLogManager`)**: Append-only event sourcing with SHA-256 hash chaining, automatic session-close gzip compaction, and set-theoretic graph deltas ($\Delta = S_{t+1} \setminus S_t$) that return only changed findings. |
 | **Userland Syscalls & IPC** (`read`, `write`, `ioctl`) | **Native Model Context Protocol (MCP)**, **Headless CLI**, and **Async Python SDK**. |
 
 ```
@@ -73,7 +75,7 @@ To understand Ether, consider the role of a traditional supervisory runtime: it 
 │  └─────────────────────────┘  └─────────────────────────────────────┘  │
 │  ┌─────────────────────────┐  ┌─────────────────────────────────────┐  │
 │  │ GatePolicy Enforcement  │  │ AI Telemetry & Injection Sandbox    │  │
-│  │ - SAFE (SSRF/IMDS Def)  │  │ - Zero-Token Graph Diffs (98% cut)  │  │
+│  │ - SAFE (SSRF/IMDS Def)  │  │ - Graph Deltas (not raw dumps)      │  │
 │  │ - UNRESTRICTED Policy   │  │ - Neutralized Prompt Injection Bounds│ │
 │  └─────────────────────────┘  └─────────────────────────────────────┘  │
 │                                │                                       │
@@ -98,7 +100,7 @@ To understand Ether, consider the role of a traditional supervisory runtime: it 
    Decouples volatile IP addresses from logical service identities using invariant cryptographic fingerprints (`tls:<sha256>`, `ssh:<fingerprint>`, `favicon:<hash>`). When a service migrates across cloud IPs, Ether automatically links cross-IP identity migration edges (`anchored_identity`). Unseen nodes undergo automatic confidence state decay (`confirmed` $\to$ `flapping` $\to$ `stale`).
 
 4. **Zero-Egress Embedded Vector Memory (`sqlite-vec`)**
-   Discovered findings are automatically converted into 384-dimensional unit vectors stored inside SQLite via `VectorIndex` and `sqlite-vec`'s `vec0` virtual table. Enables sub-millisecond k-NN semantic search and task-directed context retrieval for AI agents with **zero model downloads, zero external API keys, and zero network egress**.
+   Discovered findings are automatically converted into 384-dimensional unit vectors stored inside SQLite via `VectorIndex` and `sqlite-vec`'s `vec0` virtual table. Enables low-millisecond k-NN semantic search and task-directed context retrieval for AI agents with **zero model downloads, zero external API keys, and zero network egress**.
 
 5. **Dual-Mode Security Policy Seam (`ScopeValidator` & `GatePolicy`)**
    Provides first-class runtime policy enforcement:
@@ -113,7 +115,7 @@ To understand Ether, consider the role of a traditional supervisory runtime: it 
 ## What Goals Can You Achieve with Ether?
 
 ### 1. Autonomous AI Agent Pentesting (Cursor / Claude Desktop / Swarms)
-Connect LLM agents directly to Ether via the native **Model Context Protocol (MCP)**. Instead of flooding an LLM with 50,000 tokens of raw console logs, Ether returns **Zero-Token Diffs** ($\Delta = S_{t+1} \setminus S_t$) containing only newly discovered or mutated findings, cutting context consumption by **98%** while preventing prompt injection via structural `<untrusted_scan_output>` sandboxing.
+Connect LLM agents directly to Ether via the native **Model Context Protocol (MCP)**. Instead of flooding an LLM with raw console logs, Ether returns **Graph Deltas** ($\Delta = S_{t+1} \setminus S_t$) containing only newly discovered or mutated findings, while preventing prompt injection via structural `<untrusted_scan_output>` sandboxing.
 
 ### 2. Unified Attack Surface Mapping & Asset Discovery
 Run multi-stage reconnaissance loops chaining passive DNS (`whois`, `dnspython`, `subfinder`), port scanning (`nmap`), and web probing (`http_probe`, `ffuf`). Ether automatically correlates all findings into a deterministic SQLite WAL graph using SHA-256 Primary Identity Keys (PIK), resolving cross-IP migrations and cryptographic service anchors.
@@ -157,7 +159,7 @@ Ether is multi-modal by design. You can drive the engine through any of the foll
 
 ### Method 1: The Headless CLI (For Operators & Shell Automation)
 
-The `ether` CLI provides 10 high-leverage subcommands to manage workspaces, supervise scans, query the graph, search findings, and audit architectural drift:
+The `ether` CLI provides 11 high-leverage subcommands to manage workspaces, supervise scans, query the graph, search findings, and audit architectural drift:
 
 ```bash
 # 1. Verify environment health and discovered security tools
@@ -232,7 +234,7 @@ Ether provides a built-in **Model Context Protocol (MCP)** server over standard 
 Once connected, give your agent natural language cybersecurity tasks:
 > *"Perform an initial recon of 10.10.10.25. Run nmap to discover web services, inspect the graph for findings, and search for potential remote code execution vectors."*
 
-The agent will autonomously invoke `execute_tool`, retrieve zero-token graph deltas via `get_diff`, and query vector memory via `search_findings_semantic` without flooding its context window.
+The agent will autonomously invoke `execute_tool`, retrieve graph deltas via `get_diff`, and query vector memory via `search_findings_semantic` without flooding its context window.
 
 *For complete MCP instructions, see the [Agent Telemetry & MCP Guide](https://github.com/h45sh/ether/blob/main/docs/how-to/agent-telemetry-mcp.md).*
 
@@ -326,7 +328,7 @@ Ether strictly adheres to the following mechanical engineering contracts:
 | **Bounded Memory Ceiling** | `ByteBoundedRingBuffer` (2 MB / 5,000 chunks) & 64KB disk spooling | Memory usage strictly capped at **<10MB** per active job. |
 | **Secret Scrubbing** | Child environment scrubbing (`sanitize_subprocess_env`) | Host API keys (`OPENAI_*`, `AWS_*`, `SSH_*`) never leak to child tools. |
 | **Deterministic State** | Primary Identity Key (PIK) hashing via SHA-256 | Non-destructive idempotent entity merging in SQLite WAL. |
-| **Zero-Token Diffs** | Set-theoretic delta calculation ($\Delta = S_{t+1} \setminus S_t$) | Cuts LLM agent context window consumption by **98%**. |
+| **Graph Deltas** | Set-theoretic delta calculation ($\Delta = S_{t+1} \setminus S_t$) | Returns only changed findings; token savings are measured in M3. |
 | **Dual Policy Seam** | `GatePolicy.SAFE` vs `GatePolicy.UNRESTRICTED` | Defends against SSRF & cloud metadata theft; unlocks unconstrained execution for red-teams. |
 | **Offline Vector RAG** | Native `sqlite-vec` k-NN search (384-dimensional) | High-speed semantic search with zero network egress or external API calls. |
 | **Forensic Audit Integrity** | SHA-256 block hash chaining (`ForensicLogManager`) | Tamper-evident action ledger and automatic session-close gzip compaction. |
@@ -342,26 +344,26 @@ Ether is empirically validated across automated mechanical testbeds and multi-sc
 | Focus Area | Verified Mechanical Guarantee | Target Benchmark / Status |
 | :--- | :--- | :--- |
 | **Packaging & Isolation** | Clean wheel build (`uv build --wheel`), standalone execution outside repository tree, 36 discovered adapters, 18 MCP tools (`stdio`), fallback bundled wordlists. | Standalone isolation verified |
-| **CLI / MCP Symmetry** | 100% feature and schema parity between Headless CLI and native Model Context Protocol (MCP) server. | Full schema parity verified |
+| **CLI / MCP Symmetry** | Shared Pydantic schemas across the Headless CLI and the native Model Context Protocol (MCP) server. | Parity tracked in [docs/claims.md](docs/claims.md) |
 | **Reactive Pipeline DAGs** | Real-time streaming tool chains (`subfinder \| nmap \| nuclei`) with asynchronous queue backpressure and non-blocking propagation. | In-memory stream propagation |
-| **Adversarial Defenses** | Active blocking of HTTP 302 redirects to cloud IMDS (`169.254.169.254`), IP evasion defense, zero leak of host secrets (`ETHER_*`, `OPENAI_*`). | 100% containment |
+| **Adversarial Defenses** | Active blocking of HTTP 302 redirects to cloud IMDS (`169.254.169.254`), IP evasion defense, zero leak of host secrets (`ETHER_*`, `OPENAI_*`). | Blocked under SAFE (guardrail, not a sandbox) |
 | **Graph Intelligence** | Multi-hop pivot graph exploration, crown jewels pathfinding, blast radius analysis, deterministic PIK merging. | Zero duplicated nodes |
 | **Deception Defenses** | TCP banner-loop tarpit detection, Bayesian deception scoring on port sprawl, automated exclusion of canary ports. | Real-time belief updating |
-| **Stealth & Firewall Accuracy** | Accurate preservation of `filtered` firewall states, native SYN scan flags, >98% token reduction via zero-token deltas. | Exact state fidelity |
+| **Stealth & Firewall Accuracy** | Accurate preservation of `filtered` firewall states, native SYN scan flags, deterministic graph deltas. | Exact state fidelity |
 | **Identity Anchoring & Drift** | Cryptographic fingerprinting (`tls:`, `ssh:`, `favicon:`), cross-IP migration tracking, temporal confidence decay. | Cryptographic anchoring |
-| **Storage & Memory Limits** | **2,266.4 upserts/sec** WAL write throughput with `WriteQueue` batching, **0.366MB** RSS delta (<10MB ceiling). | Concurrency & RAM bounds met |
+| **Storage & Memory Limits** | **1,800+ upserts/sec** measured WAL write throughput with `WriteQueue` batching, **0.366MB** RSS delta (<10MB log-buffer ceiling). | Concurrency & RAM bounds met |
 | **Forensic Chain-of-Custody** | Cryptographic SHA-256 block hash chaining, closed session immutability (`PermissionError`), AES-256-GCM encrypted archives. | Tamper-evident verification |
 
 ### Empirical Run 1 Benchmark
 
 | Evaluation Metric | Measured Benchmark | Engineering Impact & Real-World Capability |
 | :--- | :--- | :--- |
-| **Token Economics ROI** | **> 98.4% Token Reduction** | Zero-token set-theoretic diffs ($\Delta = S_{t+1} \setminus S_t$) spend **0 net LLM tokens** on unchanged state, eliminating 50,000-token raw terminal dumps. |
-| **Security Boundary Block Rate** | **100.0% (14/14 Blocked)** | Complete neutralization of hostile prompt injection tag breakouts, SSRF attempts, and cloud metadata theft (AWS IMDSv2 `169.254.169.254`, GCP, Azure) under `GatePolicy.SAFE`. |
-| **Universal Parser Crash Invariant** | **0.00% Crash Rate** | 100% crash immunity across **630 hostile stream invocations** (broken ANSI, truncated JSON chunks, null bytes, and 20,000-token adversarial buffer floods). |
+| **Token Economics ROI** | **Pending measurement (M3)** | Set-theoretic diffs ($\Delta = S_{t+1} \setminus S_t$) return only changed findings. The former token-reduction figure is retired until measured; see [docs/claims.md](docs/claims.md). |
+| **Security Boundary Block Rate** | **14/14 blocked in the adversarial suite** | Prompt-injection tag breakouts, SSRF attempts, and cloud metadata theft (AWS IMDSv2 `169.254.169.254`, GCP, Azure) blocked under `GatePolicy.SAFE`. SAFE is a guardrail, not a sandbox; see [docs/claims.md](docs/claims.md). |
+| **Universal Parser Crash Invariant** | **0.00% Crash Rate** | 0 crashes across **648 hostile stream invocations** (36 adapters × 18 streams: broken ANSI, truncated JSON chunks, null bytes, and 20,000-token adversarial buffer floods). |
 | **Bounded Memory Ceiling** | **1.46 MB Peak Heap RAM** | Bounded circular ring buffers (`deque(maxlen=5000)`) strictly respected the <10MB ceiling during high-throughput multi-agent execution. |
-| **Forensic Chain of Custody** | **100% Verifiable** | Continuous SHA-256 block hash chaining (`ForensicLogManager`) linking all executed actions, with automatic gzip compaction upon session closure (`ether session verify-audit`). |
-| **Entity Graph Ingestion** | **100% Idempotent** | Disparate multi-tool findings automatically normalized into deterministic SHA-256 Primary Identity Keys (PIK) without duplicated graph clutter. |
+| **Forensic Chain of Custody** | **Verifies end-to-end** | Continuous SHA-256 block hash chaining (`ForensicLogManager`) linking all executed actions, with automatic gzip compaction upon session closure (`ether session verify-audit`). |
+| **Entity Graph Ingestion** | **Deterministic PIK merge** | Disparate multi-tool findings automatically normalized into deterministic SHA-256 Primary Identity Keys (PIK) without duplicated graph clutter. |
 
 *For complete evaluation data, see the [Master Ether Evaluation Report](reports/run_1/master_ether_evaluation_report.html).*
 
@@ -469,7 +471,7 @@ Ether’s documentation is structured according to the **[Diátaxis Framework](h
           (docs/explanation/database.md) │        (docs/reference/engineering-standards.md)
         - [Performance Benchmarks]       │     - [Domain Glossary]
           (docs/benchmarks/README.md)    │        (docs/reference/glossary.md)
-                                         │     - [Master Roadmap (5 Epochs)]
+                                         │     - [Master Roadmap (6 Milestones)]
                                          │        (ROADMAP.md)
                                          ▼
                                  THEORETICAL (Knowing)

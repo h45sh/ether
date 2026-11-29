@@ -88,7 +88,7 @@ def create_mcp_server(
         "Recommended high-velocity workflow:\n"
         "1. Discover tools lazily with `search_tools(query, accepts, produces)` (or inspect one with `get_tool_info`).\n"
         "2. Run single scans in one shot with `execute_tool(..., profile='fast')` or multi-stage chains with `execute_pipeline`.\n"
-        "3. Save 98% of context tokens: prefer `get_diff` and `get_telemetry_snapshot` over `include_raw=True`.\n"
+        "3. Keep context small: prefer `get_diff` and `get_telemetry_snapshot` over `include_raw=True`.\n"
         "4. Analyze attack surface with `search_findings_semantic`, `get_attack_path`, `get_blast_radius`, "
         "`get_crown_jewels`, `get_deception_report`, and `audit_drift`.\n"
         "5. Verify cryptographic chain of custody with `verify_session_audit`.\n"
@@ -244,7 +244,7 @@ def create_mcp_server(
         action_id: Optional[str] = None,
         baseline_timestamp: Optional[str] = None,
     ) -> str:
-        """Retrieve zero-token set-theoretic delta envelope for an action or baseline timestamp.
+        """Retrieve set-theoretic graph delta envelope for an action or baseline timestamp.
 
         Args:
             session_id: Target session ID (optional, defaults to active session).

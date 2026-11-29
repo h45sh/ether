@@ -1,6 +1,6 @@
 """Agent Telemetry & Context Compiler for Ether.
 
-Compiles deterministic, token-budgeted graph snapshots and zero-token semantic diffs
+Compiles deterministic, token-budgeted graph snapshots and set-theoretic graph deltas
 for autonomous agents, fulfilling Epoch 2 (Agent Telemetry Protocol).
 """
 
@@ -41,7 +41,7 @@ class GraphTelemetryCompiler:
     """Compiles point-in-time graph state snapshots and semantic diffs for AI agents.
 
     Uses dynamic programming 0/1 knapsack to fit the highest-utility findings into a strict
-    token window and produces zero-token graph diffs for incremental agent reasoning loops.
+    token window and produces set-theoretic graph deltas for incremental agent reasoning loops.
     """
 
     def __init__(

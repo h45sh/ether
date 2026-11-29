@@ -4,6 +4,8 @@ Welcome to the **Ether Documentation Hub**.
 
 Ether is a headless, reactive process supervisor, AST validator, and deterministic graph telemetry engine for cybersecurity tooling and autonomous AI agents.
 
+Read the [manifesto](blog/the-substrate.md) for the design philosophy, and the [claim ledger](claims.md) for what has actually been measured.
+
 Our documentation strictly follows the **[Diátaxis Framework](https://diataxis.fr/)**, organizing knowledge across four distinct modes: **Tutorials** (learning-oriented), **How-To Guides** (problem-oriented), **Reference** (information-oriented), and **Explanation** (understanding-oriented).
 
 ---
@@ -15,7 +17,7 @@ Select your persona or operational goal to jump directly to the relevant guides:
 ### I am building or connecting an AI Agent (Claude, Cursor, Swarms)
 * **Start here:** [Quickstart Tutorial](tutorials/quickstart.md) — Walk through an end-to-end session from scratch.
 * **Integrate MCP:** [Agent Telemetry & MCP Integration Guide](how-to/agent-telemetry-mcp.md) — Connect Claude Desktop, Cursor, or agent swarms via native MCP tools.
-* **Understand Zero-Token Diffs:** [Architecture Deep Dive](explanation/architecture.md) — Learn how set-theoretic deltas save 98% of context tokens.
+* **Understand Graph Deltas:** [Architecture Deep Dive](explanation/architecture.md) — Learn how set-theoretic deltas return only what changed.
 
 ### I am a Security Operator or Red-Teamer (CLI & Unrestricted Policy)
 * **Master the CLI:** [Headless CLI Operations Manual](how-to/cli-usage.md) — Full reference for all 11 subcommands (`doctor`, `tool`, `run`, `session`, `graph`, `telemetry`, `logs`, `mcp`, `pipeline`, `drift`, `config`).
@@ -63,7 +65,7 @@ Select your persona or operational goal to jump directly to the relevant guides:
           (explanation/database.md)      │        (reference/engineering-standards.md)
         - [Performance Benchmarks]       │     - [Domain Glossary]
           (benchmarks/README.md)         │        (reference/glossary.md)
-                                         │     - [Master Roadmap (5 Epochs)]
+                                         │     - [Master Roadmap (6 Milestones)]
                                          │        (../ROADMAP.md)
                                          ▼
                                  THEORETICAL (Knowing)
@@ -77,8 +79,8 @@ Select your persona or operational goal to jump directly to the relevant guides:
 * **[Quickstart Tutorial](tutorials/quickstart.md)**: A 10-minute hands-on lesson guiding you through diagnostics, session creation, supervised scanning, semantic vector search, AI telemetry deltas, and encrypted forensic export.
 
 ### 2. How-To Guides (Problem-Solving)
-* **[Headless CLI Operations Manual](how-to/cli-usage.md)**: Authoritative operational manual for all 10 subcommands, global flags, and error handling.
-* **[Agent Telemetry & MCP Integration](how-to/agent-telemetry-mcp.md)**: Step-by-step setup for Claude Desktop, Cursor, and custom agent swarms with zero-token diffs and finding RAG.
+* **[Headless CLI Operations Manual](how-to/cli-usage.md)**: Authoritative operational manual for all 11 subcommands, global flags, and error handling.
+* **[Agent Telemetry & MCP Integration](how-to/agent-telemetry-mcp.md)**: Step-by-step setup for Claude Desktop, Cursor, and custom agent swarms with graph deltas and finding RAG.
 * **[Authoring Pluggable Tool Adapters](how-to/author-adapters.md)**: Complete guide to implementing Tier A in-process async coroutines and Tier B subprocess tool adapters with `manifest.toml`.
 * **[Contributing Guidelines](CONTRIBUTING.md)**: Developer setup, code standards, PR checklists, and mechanical quality gates.
 * **[Security Policy](SECURITY.md)**: Vulnerability disclosure, bug bounty guidelines, and reporting channels.
@@ -89,10 +91,10 @@ Select your persona or operational goal to jump directly to the relevant guides:
 * **[Security Tools Catalog](reference/tools-catalog.md)**: Auto-synced catalog of all 36 tool adapters, execution tiers, schemas, and `[profiles]`.
 * **[Schema Registry](reference/schema-registry.md)**: Authoritative specification of all 25 normalized finding schemas, Primary Identity Keys (PIK), and child relations.
 * **[Engineering Standards](reference/engineering-standards.md)**: Strict headless invariants, deep module principles, memory limits, and testing standards.
-* **[Domain Glossary](reference/glossary.md)**: Ubiquitous language defining core concepts like PIK, Zero-Token Diff, Flapping State, and GatePolicy.
+* **[Domain Glossary](reference/glossary.md)**: Ubiquitous language defining core concepts like PIK, Graph Delta, Flapping State, and GatePolicy.
 * **[Performance Benchmarks](benchmarks/README.md)**: Quantitative speed, throughput, and memory measurements verified across CI and release preflights.
 
 ### 4. Explanation (Architecture & Design)
 * **[Architecture Overview & Engine Model](explanation/architecture.md)**: The supervisory runtime substrate, 6 core subsystems, deep module philosophy, information hiding, unidirectional layer DAG, and reactive execution pipelines.
 * **[Database & Graph State](explanation/database.md)**: SQLite WAL mode, Primary Identity Key hashing, idempotent upserts, temporal state decay, cryptographic identity anchoring, and offline vector indexing.
-* **[Master Roadmap](../ROADMAP.md)**: The 5 Evolutionary Epochs from hardened substrate to the ultimate headless security engine.
+* **[Master Roadmap](../ROADMAP.md)**: Six measured milestones, from truth to mesh; work is tracked in GitHub Issues.

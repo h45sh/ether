@@ -1,4 +1,4 @@
-"""Deep domain service coordinating tool execution, zero-token diffing, and output sanitization."""
+"""Deep domain service coordinating tool execution, graph diffing, and output sanitization."""
 
 from __future__ import annotations
 
