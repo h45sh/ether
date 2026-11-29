@@ -793,7 +793,7 @@ def create_mcp_server(
     @server.tool()
     async def get_telemetry_snapshot(
         session_id: Optional[str] = None,
-        token_budget: int = 4000,
+        token_budget: Optional[int] = None,
         task_objective: Optional[str] = None,
         selected_entity_id: Optional[str] = None,
     ) -> str:
@@ -804,7 +804,7 @@ def create_mcp_server(
 
         Args:
             session_id: Target session ID (optional, defaults to active session).
-            token_budget: Maximum token budget for the compiled snapshot (default: 4000).
+            token_budget: Maximum token budget for the compiled snapshot (defaults to configuration).
             task_objective: Optional natural language objective to boost semantically relevant findings.
             selected_entity_id: Optional entity node ID to focus context variables around.
         """
@@ -812,7 +812,12 @@ def create_mcp_server(
 
         require_operation(OperationType.TELEMETRY_READ)
         sess_id = await _resolve_session(session_id)
-        compiler = GraphTelemetryCompiler(store, sess_id, execution_session=exec_sess)
+        compiler = GraphTelemetryCompiler(
+            store,
+            sess_id,
+            execution_session=exec_sess,
+            settings=settings.telemetry if settings is not None else None,
+        )
         snapshot = await compiler.compile_telemetry_snapshot(
             selected_entity_id=selected_entity_id,
             max_tokens=token_budget,

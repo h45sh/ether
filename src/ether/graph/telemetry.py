@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from ether.common.algorithms import knapsack_01
+from ether.config import TelemetrySettings
 from ether.graph.analytics import GraphAnalyticsEngine
 from ether.graph.store import GraphStore, SessionSealedError
 from ether.schemas.base import BaseFinding
@@ -50,10 +51,13 @@ class GraphTelemetryCompiler:
         store: GraphStore,
         session_id: str,
         execution_session: Optional[Any] = None,
+        *,
+        settings: Optional[TelemetrySettings] = None,
     ) -> None:
         self.store = store
         self.session_id = session_id
         self.execution_session = execution_session
+        self._settings = settings
 
     @staticmethod
     def budget_findings(
@@ -116,11 +120,11 @@ class GraphTelemetryCompiler:
     async def compile_telemetry_snapshot(
         self,
         selected_entity_id: Optional[str] = None,
-        max_tokens: int = 4000,
+        max_tokens: Optional[int] = None,
         variable_resolver: Optional[Callable[[Optional[Dict[str, Any]]], Dict[str, Any]]] = None,
         objective: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Compile a point-in-time state snapshot of the active investigation session."""
+        """Compile a point-in-time snapshot, using the configured budget if omitted."""
         session_data = await self.store.get_session(self.session_id)
         if not session_data:
             raise ValueError(f"Session '{self.session_id}' not found.")
@@ -159,6 +163,8 @@ class GraphTelemetryCompiler:
             except Exception:
                 continue
 
+        if max_tokens is None:
+            max_tokens = (self._settings or TelemetrySettings()).default_token_budget
         budgeted = self.budget_findings(findings, max_tokens=max_tokens)
         stats = await self.store.get_stats(self.session_id)
 
