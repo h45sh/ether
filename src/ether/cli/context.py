@@ -17,6 +17,10 @@ EXIT_USAGE_ERROR = 2
 EXIT_MISSING_DEP = 127
 
 
+class SessionArgumentError(ValueError):
+    """Conflicting explicit session arguments."""
+
+
 @dataclass(frozen=True)
 class CliContext:
     """Encapsulates runtime parameters, database paths, and execution policy."""
@@ -99,6 +103,19 @@ class CliContext:
         """Return path to the pinned active_session file."""
         return os.path.join(self.data_dir, "active_session")
 
+    @asynccontextmanager
+    async def open_session(self, args: Any) -> AsyncIterator[tuple[GraphStore, str]]:
+        """Open the store and bind an implicit-session command to its selected session."""
+        positional_id = getattr(args, "session_id", None)
+        option_id = getattr(args, "session_id_opt", None)
+        if positional_id and option_id and positional_id != option_id:
+            raise SessionArgumentError(
+                f"Conflicting session IDs provided: '{positional_id}' vs '{option_id}'."
+            )
+
+        async with self.open_store() as store:
+            yield store, await self.resolve_session_id(store, option_id or positional_id)
+
     async def resolve_session_id(self, store: GraphStore, explicit_id: Optional[str] = None) -> str:
         """Resolve session ID: explicit > ETHER_SESSION_ID > active_session file > default."""
         if explicit_id:
@@ -111,9 +128,9 @@ class CliContext:
             try:
                 with open(pin_path, "r", encoding="utf-8") as f:
                     pinned = f.read().strip()
-                if pinned and await store.get_session(pinned) is not None:
-                    return pinned
-            except OSError:
-                pass
+            except (OSError, UnicodeDecodeError):
+                pinned = ""
+            if pinned and await store.get_session(pinned) is not None:
+                return pinned
         _, default_sid = await store.get_or_create_default_session()
         return default_sid
