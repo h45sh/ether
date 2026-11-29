@@ -232,7 +232,12 @@ class GraphTelemetryCompiler:
 
         nodes, edges = await self.store.get_graph(self.session_id, include_stale=True)
         status_counts = Counter(n.get("status") or "confirmed" for n in nodes)
-        transitions = decay_info.get("transitions", []) if decay_info is not None else []
+        node_map = {n["id"]: n for n in nodes}
+        reconciled_transitions = decay_info.get("transitions", []) if decay_info is not None else []
+        # A finding can be re-observed between reconciliation and the graph read.
+        transitions = [
+            t for t in reconciled_transitions if node_map.get(t["id"], {}).get("status") == t["to"]
+        ]
 
         status_breakdown = {
             "confirmed": status_counts.get("confirmed", 0),
@@ -240,8 +245,6 @@ class GraphTelemetryCompiler:
             "stale": status_counts.get("stale", 0),
         }
         transition_map = {t["id"]: t for t in transitions}
-
-        node_map = {n["id"]: n for n in nodes}
 
         added_nodes = []
         updated_nodes = []
@@ -313,7 +316,7 @@ class GraphTelemetryCompiler:
         seen_ids = {n["id"] for n in added_nodes} | {n["id"] for n in updated_nodes}
         for t in transitions:
             nid = t["id"]
-            if nid not in seen_ids and nid in node_map:
+            if nid not in seen_ids:
                 n = node_map[nid]
                 updated_nodes.append(
                     {

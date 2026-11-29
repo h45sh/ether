@@ -113,7 +113,7 @@ async def test_telemetry_snapshot_budget_and_max_tokens_parity(tmp_path):
 @pytest.mark.fast
 def test_cli_invalid_pin_falls_back_to_default(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("ETHER_SESSION_ID", raising=False)
-    argv = ["--data-dir", str(tmp_path), "--json", "status"]
+    argv = ["--data-dir", str(tmp_path), "--db", str(tmp_path / "graph.db"), "--json", "status"]
     assert main(argv) == 0
     default_id = json.loads(capsys.readouterr().out)["session_id"]
 
@@ -130,7 +130,7 @@ def test_cli_invalid_pin_falls_back_to_default(tmp_path, monkeypatch, capsys):
 @pytest.mark.fast
 @pytest.mark.parametrize("command", ["status", "ps", "report"])
 def test_cli_dual_session_forms_select_the_same_session(tmp_path, capsys, command):
-    argv = ["--data-dir", str(tmp_path), "--json", command]
+    argv = ["--data-dir", str(tmp_path), "--db", str(tmp_path / "graph.db"), "--json", command]
     for session_args in (
         ["selected"],
         ["-s", "selected"],
@@ -152,7 +152,7 @@ def test_cli_conflicting_session_ids_return_usage_error(tmp_path, capsys, comman
 @pytest.mark.fast
 @pytest.mark.parametrize("command", [("ps",), ("graph", "tree"), ("report",)])
 def test_cli_session_selection_precedence(tmp_path, monkeypatch, capsys, command):
-    argv = ["--data-dir", str(tmp_path), "--json"]
+    argv = ["--data-dir", str(tmp_path), "--db", str(tmp_path / "graph.db"), "--json"]
     assert main(argv + ["session", "create", "Pinned"]) == 0
     pinned_id = json.loads(capsys.readouterr().out)["session_id"]
     assert main(argv + ["session", "use", pinned_id]) == 0

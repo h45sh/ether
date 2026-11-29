@@ -348,3 +348,33 @@ async def test_graph_diff_after_ttl_expiry(monkeypatch, sealed):
             assert diff["added_nodes"][0]["previous_attributes"] == {"status": "confirmed"}
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_graph_diff_omits_decay_transition_superseded_by_reobservation(monkeypatch):
+    store = GraphStore(":memory:")
+    await store.initialize()
+    try:
+        workspace_id = await store.create_workspace("Reobservation")
+        session_id = await store.create_session(workspace_id, "Reobservation")
+        host = NetworkHost.create(ip="192.0.2.1", ttl_seconds=60)
+        await store.upsert_finding(session_id, host, action_id="original")
+        reconcile = store.reconcile_state_decay
+
+        async def reconcile_then_observe(session_id):
+            result = await reconcile(session_id, now=datetime.now(UTC) + timedelta(hours=1))
+            assert any(transition["to"] == "stale" for transition in result["transitions"])
+            await store.upsert_finding(session_id, host, action_id="reobserved")
+            return result
+
+        monkeypatch.setattr(store, "reconcile_state_decay", reconcile_then_observe)
+        diff = await GraphTelemetryCompiler(store, session_id).compute_graph_diff(
+            action_id="reobserved"
+        )
+
+        assert diff["status_breakdown"] == {"confirmed": 1, "flapping": 0, "stale": 0}
+        assert [node["status"] for node in diff["updated_nodes"]] == ["confirmed"]
+        assert "new_attributes" not in diff["updated_nodes"][0]
+        assert "previous_attributes" not in diff["updated_nodes"][0]
+    finally:
+        await store.close()
