@@ -48,6 +48,7 @@ from ether.cli.context import (
     EXIT_SUCCESS,
     EXIT_USAGE_ERROR,
     CliContext,
+    SessionArgumentError,
 )
 from ether.cli.formatters import print_error
 
@@ -991,6 +992,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             parser.print_help()
             return EXIT_USAGE_ERROR
 
+    except SessionArgumentError as exc:
+        print_error(str(exc))
+        return EXIT_USAGE_ERROR
     except KeyboardInterrupt:
         print("\n[!] Ether operation interrupted by user.", file=sys.stderr)
         return EXIT_RUNTIME_ERROR
