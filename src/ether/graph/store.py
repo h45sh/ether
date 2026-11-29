@@ -1171,6 +1171,7 @@ class GraphStore:
         session_id: str,
         schema_type: Optional[str],
         include_stale: bool,
+        node_id: Optional[str] = None,
     ) -> List[Dict]:
         db.row_factory = aiosqlite.Row
         query = "SELECT * FROM nodes WHERE session_id = ?"
@@ -1180,6 +1181,9 @@ class GraphStore:
         if schema_type:
             query += " AND schema_type = ?"
             params.append(schema_type)
+        if node_id is not None:
+            query += " AND id = ?"
+            params.append(node_id)
         query += " ORDER BY updated_at DESC"
         async with db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -1295,14 +1299,19 @@ class GraphStore:
         return [dict(r) for r in rows]
 
     async def get_graph(
-        self, session_id: str, schema_type: Optional[str] = None, include_stale: bool = False
+        self,
+        session_id: str,
+        schema_type: Optional[str] = None,
+        include_stale: bool = False,
+        *,
+        node_id: Optional[str] = None,
     ) -> tuple[List[Dict], List[Dict]]:
         """Read filtered nodes and all session edges from the same committed view."""
         async with self._get_read_conn() as db:
             try:
                 async with db.execute("BEGIN"):
                     nodes = await self._read_session_nodes(
-                        db, session_id, schema_type, include_stale
+                        db, session_id, schema_type, include_stale, node_id
                     )
                     edges = await self._read_session_edges(db, session_id)
             finally:

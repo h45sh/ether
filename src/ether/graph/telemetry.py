@@ -129,13 +129,15 @@ class GraphTelemetryCompiler:
         if not session_data:
             raise ValueError(f"Session '{self.session_id}' not found.")
 
+        all_nodes, raw_edges = await self.store.get_graph(self.session_id, include_stale=True)
+
         # 1. Resolve selected entity
         selected_entity: Optional[BaseFinding] = None
         resolved_vars: Dict[str, Any] = {}
         resolver = variable_resolver or self.resolve_entity_variables
 
         if selected_entity_id:
-            node_data = await self.store.get_node(self.session_id, selected_entity_id)
+            node_data = next((node for node in all_nodes if node["id"] == selected_entity_id), None)
             if node_data:
                 pik = json.loads(node_data["pik_json"])
                 selected_entity = BaseFinding(
@@ -147,8 +149,7 @@ class GraphTelemetryCompiler:
                 resolved_vars = resolver(pik)
 
         # 2. Ingest all session findings and apply knapsack budgeting
-        raw_nodes = await self.store.get_all_nodes(self.session_id)
-        raw_edges = await self.store.get_all_edges(self.session_id)
+        raw_nodes = [node for node in all_nodes if node.get("status") not in (None, "stale")]
         findings: List[BaseFinding] = []
         for n in raw_nodes:
             try:
@@ -166,7 +167,8 @@ class GraphTelemetryCompiler:
         if max_tokens is None:
             max_tokens = (self._settings or TelemetrySettings()).default_token_budget
         budgeted = self.budget_findings(findings, max_tokens=max_tokens)
-        stats = await self.store.get_stats(self.session_id)
+        stats = dict(Counter(node["schema_type"] for node in all_nodes))
+        stats["total"] = len(all_nodes)
 
         # 2.5 Offline Vector RAG Retrieval for Objective
         rag_findings = []
@@ -228,15 +230,9 @@ class GraphTelemetryCompiler:
                 # The write guard rejected reconciliation after the session was sealed.
                 pass
 
-        nodes = await self.store.get_all_nodes(self.session_id, include_stale=True)
-        if decay_info is None:
-            status_counts = Counter(n.get("status") or "confirmed" for n in nodes)
-            transitions = []
-        else:
-            status_counts = decay_info.get("status_breakdown") or decay_info.get(
-                "status_counts", {}
-            )
-            transitions = decay_info.get("transitions", [])
+        nodes, edges = await self.store.get_graph(self.session_id, include_stale=True)
+        status_counts = Counter(n.get("status") or "confirmed" for n in nodes)
+        transitions = decay_info.get("transitions", []) if decay_info is not None else []
 
         status_breakdown = {
             "confirmed": status_counts.get("confirmed", 0),
@@ -245,7 +241,6 @@ class GraphTelemetryCompiler:
         }
         transition_map = {t["id"]: t for t in transitions}
 
-        edges = await self.store.get_all_edges(self.session_id)
         node_map = {n["id"]: n for n in nodes}
 
         added_nodes = []

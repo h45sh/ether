@@ -47,7 +47,8 @@ async def test_budget_findings_knapsack_prioritization():
 
 
 @pytest.mark.asyncio
-async def test_compile_telemetry_snapshot_with_selected_entity(tmp_path):
+@pytest.mark.parametrize("stale", [False, True])
+async def test_compile_telemetry_snapshot_with_selected_entity(tmp_path, stale):
     """Verify point-in-time snapshot compilation with selected entity variables and stats."""
     db_file = str(tmp_path / "telemetry_test.db")
     store = GraphStore(db_file)
@@ -57,10 +58,13 @@ async def test_compile_telemetry_snapshot_with_selected_entity(tmp_path):
     sess_id = await store.create_session(ws_id, "TeleSess")
 
     host = NetworkHost.create(ip="192.168.1.100", hostname="web.local")
+    host.ttl_seconds = 60
     host_id = await store.upsert_finding(sess_id, host)
 
     service = NetworkService.create(host_ip="192.168.1.100", port=443, service_name="https")
     await store.upsert_finding(sess_id, service)
+    if stale:
+        await store.reconcile_state_decay(sess_id, now=datetime.now(UTC) + timedelta(minutes=5))
 
     compiler = GraphTelemetryCompiler(store, sess_id)
     snapshot = await compiler.compile_telemetry_snapshot(
@@ -72,9 +76,15 @@ async def test_compile_telemetry_snapshot_with_selected_entity(tmp_path):
     assert snapshot["selected_entity"] is not None
     assert snapshot["selected_entity"]["pik"]["ip"] == "192.168.1.100"
     assert snapshot["resolved_vars"]["TARGET"] == "192.168.1.100"
-    assert snapshot["graph_summary"]["total_nodes"] == 2
+    assert snapshot["selected_entity"]["status"] == ("stale" if stale else "confirmed")
+    assert snapshot["entity_counts"] == {"total": 2, "network.host": 1, "network.service": 1}
+    assert snapshot["graph_summary"]["total_nodes"] == (1 if stale else 2)
     assert snapshot["graph_summary"]["total_edges"] == 1
     assert len(snapshot["budgeted_findings"]) > 0
+    if stale:
+        assert all(
+            finding["schema_type"] != "network.host" for finding in snapshot["budgeted_findings"]
+        )
 
     await store.close()
 

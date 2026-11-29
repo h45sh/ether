@@ -94,7 +94,8 @@ async def test_mcp_query_graph_and_inspect_entity():
 
 
 @pytest.mark.asyncio
-async def test_mcp_get_diff_by_action_id():
+@pytest.mark.parametrize("sealed", [False, True])
+async def test_mcp_get_diff_by_action_id(sealed):
     """Verify get_diff MCP tool returns action delta envelope."""
     store = GraphStore(":memory:")
     await store.initialize()
@@ -103,6 +104,8 @@ async def test_mcp_get_diff_by_action_id():
 
     service = NetworkService.create(host_ip="10.20.30.40", port=443, service_name="https")
     await store.upsert_finding(sess_id, service, action_id="act-scan-99")
+    if sealed:
+        await store.close_session(sess_id)
 
     server = create_mcp_server(store, default_session_id=sess_id)
     res_diff = await server.call_tool("get_diff", {"action_id": "act-scan-99"})
@@ -314,7 +317,8 @@ async def test_mcp_execute_coroutine_tool_success():
 
 
 @pytest.mark.asyncio
-async def test_mcp_query_graph_include_stale():
+@pytest.mark.parametrize("include_edges", [False, True])
+async def test_mcp_query_graph_include_stale(include_edges):
     """Verify that MCP query_graph respects include_stale parameter."""
     store = GraphStore(":memory:")
     await store.initialize()
@@ -335,18 +339,21 @@ async def test_mcp_query_graph_include_stale():
     server = create_mcp_server(store, default_session_id=sess_id)
 
     # Default query (include_stale=False)
-    res_active = await server.call_tool("query_graph", {})
+    res_active = await server.call_tool("query_graph", {"include_edges": include_edges})
     data_active = json.loads(res_active.content[0].text)
     node_ids_active = [n["id"] for n in data_active["nodes"]]
     assert h2_id in node_ids_active
     assert h1_id not in node_ids_active
 
     # With include_stale=True
-    res_all = await server.call_tool("query_graph", {"include_stale": True})
+    res_all = await server.call_tool(
+        "query_graph", {"include_stale": True, "include_edges": include_edges}
+    )
     data_all = json.loads(res_all.content[0].text)
     node_ids_all = [n["id"] for n in data_all["nodes"]]
     assert h2_id in node_ids_all
     assert h1_id in node_ids_all
+    assert ("edges" in data_all) is include_edges
 
     await store.close()
 
