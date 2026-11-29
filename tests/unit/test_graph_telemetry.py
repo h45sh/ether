@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from ether.config import EtherSettings, PathsSettings
 from ether.graph import decay
 from ether.graph.store import GraphStore
 from ether.graph.telemetry import GraphTelemetryCompiler
@@ -273,6 +274,40 @@ async def test_graph_diff_permission_failure_when_sealing_wins(monkeypatch, unre
             assert diff["added_nodes"][0]["status"] == "confirmed"
         assert await store.is_session_closed(session_id)
     finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_graph_diff_when_another_store_seals_during_reconciliation(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "graph.db")
+    settings = EtherSettings(paths=PathsSettings(data_dir=str(tmp_path)))
+    store = GraphStore(db_path, settings=settings)
+    sealer = GraphStore(db_path, settings=settings)
+    await store.initialize()
+    await sealer.initialize()
+    try:
+        workspace_id = await store.create_workspace("Race")
+        session_id = await store.create_session(workspace_id, "Race")
+        host = NetworkHost.create(ip="192.0.2.1", ttl_seconds=60)
+        await store.upsert_finding(session_id, host, action_id="observed")
+        before = await store.get_all_nodes(session_id, include_stale=True)
+        events = await store.get_event_log(session_id)
+        reconcile = store.reconcile_state_decay
+
+        async def seal_before_reconciliation(session_id):
+            await sealer.close_session(session_id)
+            return await reconcile(session_id, now=datetime.now(UTC) + timedelta(hours=1))
+
+        monkeypatch.setattr(store, "reconcile_state_decay", seal_before_reconciliation)
+        diff = await GraphTelemetryCompiler(store, session_id).compute_graph_diff(
+            action_id="observed"
+        )
+
+        assert diff["status_breakdown"] == {"confirmed": 1, "flapping": 0, "stale": 0}
+        assert await store.get_all_nodes(session_id, include_stale=True) == before
+        assert await store.get_event_log(session_id) == events
+    finally:
+        await sealer.close()
         await store.close()
 
 

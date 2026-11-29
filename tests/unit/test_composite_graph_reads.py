@@ -125,6 +125,25 @@ async def test_mcp_query_graph_filters_nodes_and_keeps_edges_in_one_view(
 
 
 @pytest.mark.asyncio
+async def test_mcp_schema_query_keeps_limited_node_selection_when_requesting_edges(
+    graph_with_interleaved_commit,
+):
+    store, session_id, _ = graph_with_interleaved_commit
+    await store.upsert_finding(session_id, NetworkHost.create(ip="192.0.2.2"))
+    server = create_mcp_server(store, default_session_id=session_id)
+    args = {"schema_type": "network.host", "limit": 1}
+
+    node_result = await server.call_tool("query_graph", args)
+    graph_result = await server.call_tool("query_graph", {**args, "include_edges": True})
+
+    assert not (node_result.is_error or graph_result.is_error)
+    node_payload = json.loads(node_result.content[0].text)
+    graph_payload = json.loads(graph_result.content[0].text)
+    assert graph_payload["total"] == node_payload["total"] == 2
+    assert graph_payload["nodes"] == node_payload["nodes"]
+
+
+@pytest.mark.asyncio
 async def test_mcp_inspect_entity_uses_one_committed_graph_view(
     graph_with_interleaved_commit, commit_after_node_read
 ):

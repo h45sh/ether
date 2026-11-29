@@ -171,7 +171,6 @@ class GraphStore:
         self._closed: bool = False
         self._closing: bool = False
         self._session_bloom: Dict[str, Any] = {}
-        self._session_status_cache: Dict[str, str] = {}
         self._warmed_sessions: Set[str] = set()
         self.timeline = ActionTimelineRepository(self)
         batch_win = getattr(getattr(settings, "graph", None), "write_batch_window_sec", 0.001)
@@ -355,22 +354,20 @@ class GraphStore:
 
         async def _guarded(db: aiosqlite.Connection) -> Any:
             if session_id is not None and enforce_open:
-                st = self._session_status_cache.get(session_id)
-                if st is None:
-                    cursor = await db.execute(
-                        "SELECT status FROM sessions WHERE id = ? LIMIT 1",
-                        (session_id,),
-                    )
-                    row = await cursor.fetchone()
-                    st = row[0] if row else "ACTIVE"
-                    self._session_status_cache[session_id] = st
-                if st == "CLOSED":
-                    raise SessionSealedError(
-                        f"Session '{session_id}' is forensically sealed and closed."
-                    )
+                await self._require_open_session(db, session_id)
             return await func(db, *args, **kwargs)
 
         return await self._enqueue_write(_guarded)
+
+    @staticmethod
+    async def _require_open_session(db: aiosqlite.Connection, session_id: str) -> None:
+        # Read within the writer transaction so a seal committed by another store is visible.
+        async with db.execute(
+            "SELECT status FROM sessions WHERE id = ? LIMIT 1", (session_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row and row[0] == "CLOSED":
+            raise SessionSealedError(f"Session '{session_id}' is forensically sealed and closed.")
 
     async def close(self):
         """Close the database cleanly, draining all pending operations."""
@@ -589,7 +586,6 @@ class GraphStore:
                 (session_id,),
             )
 
-        self._session_status_cache[session_id] = "CLOSED"
         await self._run_write(_op, session_id=session_id, enforce_open=False)
 
     async def close_session(self, session_id: str, private_key: Optional[bytes] = None) -> None:
@@ -636,7 +632,6 @@ class GraphStore:
                 (session_id,),
             )
 
-        self._session_status_cache[session_id] = "ACTIVE"
         await self._run_write(_op, session_id=session_id, enforce_open=False)
 
         if self.db_path != ":memory:":
@@ -767,9 +762,6 @@ class GraphStore:
         if not findings:
             return []
 
-        if self._session_status_cache.get(session_id) == "CLOSED":
-            raise PermissionError(f"Session '{session_id}' is forensically sealed and closed.")
-
         result: UpsertResult = await self.write_worker.enqueue_upsert(
             session_id,
             findings,
@@ -819,16 +811,7 @@ class GraphStore:
         findings: List[BaseFinding],
         action_id: Optional[str] = None,
     ) -> tuple[List[str], List[str], Dict[str, tuple], Dict[str, tuple]]:
-        st = self._session_status_cache.get(session_id)
-        if st is None:
-            cursor = await db.execute(
-                "SELECT status FROM sessions WHERE id = ? LIMIT 1", (session_id,)
-            )
-            row = await cursor.fetchone()
-            st = row[0] if row else "ACTIVE"
-            self._session_status_cache[session_id] = st
-        if st == "CLOSED":
-            raise PermissionError(f"Session '{session_id}' is forensically sealed and closed.")
+        await self._require_open_session(db, session_id)
         node_ids: List[str] = []
         event_log_params = []
         unique_node_ids: List[str] = []
@@ -1133,19 +1116,28 @@ class GraphStore:
     ) -> List[Dict]:
         """Fetch all nodes of a specific schema type."""
         async with self._get_read_conn() as db:
-            db.row_factory = aiosqlite.Row
-            conditions = ["schema_type = ?"]
-            params: list[Any] = [schema_type]
-            if session_id:
-                conditions.append("session_id = ?")
-                params.append(session_id)
-            if not include_stale:
-                conditions.append("status != 'stale'")
-            where_sql = " AND ".join(conditions)
-            stmt = " ".join(["SELECT * FROM nodes WHERE", where_sql])
-            cursor = await db.execute(stmt, params)
+            return await self._query_nodes(db, schema_type, session_id or None, include_stale)
+
+    async def _query_nodes(
+        self,
+        db: aiosqlite.Connection,
+        schema_type: str,
+        session_id: Optional[str],
+        include_stale: bool,
+    ) -> List[Dict]:
+        db.row_factory = aiosqlite.Row
+        conditions = ["schema_type = ?"]
+        params: list[Any] = [schema_type]
+        if session_id is not None:
+            conditions.append("session_id = ?")
+            params.append(session_id)
+        if not include_stale:
+            conditions.append("status != 'stale'")
+        where_sql = " AND ".join(conditions)
+        stmt = " ".join(["SELECT * FROM nodes WHERE", where_sql])
+        async with db.execute(stmt, params) as cursor:
             rows = await cursor.fetchall()
-            return [self._hydrate_row(r) for r in rows]
+        return [self._hydrate_row(r) for r in rows]
 
     async def get_event_log(self, session_id: str) -> List[Dict]:
         """Fetch all events for a session."""
@@ -1306,13 +1298,19 @@ class GraphStore:
         *,
         node_id: Optional[str] = None,
     ) -> tuple[List[Dict], List[Dict]]:
-        """Read filtered nodes and all session edges from the same committed view."""
+        """Read nodes and session edges from one committed view.
+
+        A schema-only filter uses the same node selection as query().
+        """
         async with self._get_read_conn() as db:
             try:
                 async with db.execute("BEGIN"):
-                    nodes = await self._read_session_nodes(
-                        db, session_id, schema_type, include_stale, node_id
-                    )
+                    if schema_type and node_id is None:
+                        nodes = await self._query_nodes(db, schema_type, session_id, include_stale)
+                    else:
+                        nodes = await self._read_session_nodes(
+                            db, session_id, schema_type, include_stale, node_id
+                        )
                     edges = await self._read_session_edges(db, session_id)
             finally:
                 await db.rollback()
