@@ -61,7 +61,7 @@ The mechanical stripping of host secrets, API tokens, and provider credentials f
 _Avoid_: Env sanitization, secret masking, variable clearing
 
 **Forensic Sealing**:
-The permanent transition of a closed session into an immutable state that forbids all further mutation to preserve evidentiary integrity.
+The permanent transition of a session into an immutable evidentiary record. Historical reads use the recorded Finding statuses at sealing.
 _Avoid_: Archive locking, session freeze, close session
 
 **Event Log**:
