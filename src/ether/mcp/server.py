@@ -142,7 +142,11 @@ def create_mcp_server(
 
         require_operation(OperationType.GRAPH_QUERY)
         sess_id = await _resolve_session(session_id)
-        if schema_type:
+        if include_edges:
+            raw_nodes, edges = await store.get_graph(
+                sess_id, schema_type=schema_type, include_stale=include_stale
+            )
+        elif schema_type:
             raw_nodes = await store.query(
                 schema_type, session_id=sess_id, include_stale=include_stale
             )
@@ -179,7 +183,6 @@ def create_mcp_server(
             "nodes": limited_nodes,
         }
         if include_edges:
-            edges = await store.get_all_edges(sess_id)
             payload["edges"] = edges
             payload["total_edges"] = len(edges)
 
@@ -200,14 +203,13 @@ def create_mcp_server(
 
         require_operation(OperationType.GRAPH_QUERY)
         sess_id = await _resolve_session(session_id)
-        node = await store.get_node(sess_id, entity_id)
-        if not node:
+        nodes, all_edges = await store.get_graph(sess_id, include_stale=True, node_id=entity_id)
+        if not nodes:
             return _compact_json(
                 {"error": "NotFound", "message": f"Entity '{entity_id}' not found."}
             )
 
-        # Fetch incident edges
-        all_edges = await store.get_all_edges(sess_id)
+        node = nodes[0]
         incident_edges = [
             e for e in all_edges if e["source_id"] == entity_id or e["target_id"] == entity_id
         ]
@@ -494,8 +496,7 @@ def create_mcp_server(
 
         require_operation(OperationType.GRAPH_QUERY)
         sess_id = await _resolve_session(session_id)
-        nodes = await store.get_all_nodes(sess_id)
-        edges = await store.get_all_edges(sess_id)
+        nodes, edges = await store.get_graph(sess_id)
         analytics = GraphAnalyticsEngine(nodes, edges)
         path = analytics.find_shortest_attack_path(source_id, target_id)
         return _compact_json(
@@ -525,8 +526,7 @@ def create_mcp_server(
 
         require_operation(OperationType.GRAPH_QUERY)
         sess_id = await _resolve_session(session_id)
-        nodes = await store.get_all_nodes(sess_id)
-        edges = await store.get_all_edges(sess_id)
+        nodes, edges = await store.get_graph(sess_id)
         analytics = GraphAnalyticsEngine(nodes, edges)
         radius_set = analytics.calculate_blast_radius(compromised_node_id, max_depth=max_depth)
         return _compact_json(
@@ -552,8 +552,7 @@ def create_mcp_server(
 
         require_operation(OperationType.GRAPH_QUERY)
         sess_id = await _resolve_session(session_id)
-        nodes = await store.get_all_nodes(sess_id)
-        edges = await store.get_all_edges(sess_id)
+        nodes, edges = await store.get_graph(sess_id)
         analytics = GraphAnalyticsEngine(nodes, edges)
         jewels = analytics.identify_critical_assets()
         cb = analytics.calculate_betweenness_centrality()
