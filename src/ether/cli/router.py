@@ -353,10 +353,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     snap_p.add_argument("session_id", help="Session ID")
     snap_p.add_argument(
-        "--max-tokens", dest="max_tokens", type=int, default=4000, help="Max token budget"
+        "--max-tokens",
+        dest="max_tokens",
+        type=int,
+        help="Max token budget (defaults to configuration)",
     )
     snap_p.add_argument(
-        "--budget", dest="budget", type=int, default=None, help="Alias for --max-tokens"
+        "--budget",
+        dest="budget",
+        type=int,
+        help="Token budget, taking precedence over --max-tokens",
     )
     snap_p.add_argument("--entity-id", dest="entity_id", help="Selected entity node ID")
 

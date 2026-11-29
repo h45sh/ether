@@ -15,11 +15,11 @@ async def handle_telemetry_snapshot(args: Any, context: CliContext) -> int:
         return EXIT_RUNTIME_ERROR
 
     budget = getattr(args, "budget", None)
-    max_tokens = int(budget if budget is not None else getattr(args, "max_tokens", 4000))
+    max_tokens = budget if budget is not None else getattr(args, "max_tokens", None)
     selected_entity_id = getattr(args, "entity_id", None)
 
     async with context.open_store() as store:
-        compiler = GraphTelemetryCompiler(store, session_id)
+        compiler = GraphTelemetryCompiler(store, session_id, settings=context.settings.telemetry)
         try:
             snapshot = await compiler.compile_telemetry_snapshot(
                 selected_entity_id=selected_entity_id, max_tokens=max_tokens
