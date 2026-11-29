@@ -525,8 +525,7 @@ async def handle_graph_tree(args: Any, context: CliContext) -> int:
     unmask = bool(getattr(args, "unmask", False))
 
     async with context.open_session(args) as (store, session_id):
-        nodes = await store.get_all_nodes(session_id, include_stale=include_stale)
-        edges = await store.get_all_edges(session_id)
+        nodes, edges = await store.get_graph(session_id, include_stale=include_stale)
 
     parsed_nodes = [_mask_credential_node(n, unmask=unmask) for n in nodes]
 
