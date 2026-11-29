@@ -1,5 +1,9 @@
 """Unit tests for EtherSettings, lazy ToolRegistry, profile execution, and MCP RBAC."""
 
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import aiosqlite
 import pytest
 
 from ether.config import EtherSettings
@@ -89,6 +93,77 @@ async def test_python_sdk_ether_open_facade():
         assert br["count"] == 0
         full_graph = await client.graph()
         assert "nodes" in full_graph and "edges" in full_graph
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+async def test_sdk_graph_uses_one_committed_view(tmp_path, monkeypatch):
+    from ether import Ether
+    from ether.schemas.network import NetworkHost, NetworkService
+
+    async with Ether.open(db_path=str(tmp_path / "graph.db"), data_dir=str(tmp_path)) as client:
+        store = client.store
+        session_id = client.session_id
+        host_id = await store.upsert_finding(session_id, NetworkHost.create(ip="192.0.2.1"))
+        before = await client.graph()
+        nodes_read = asyncio.Event()
+        write_committed = asyncio.Event()
+        fetchall = aiosqlite.Cursor.fetchall
+
+        async def pause_after_nodes(cursor):
+            rows = await fetchall(cursor)
+            if not nodes_read.is_set() and rows and "schema_type" in rows[0].keys():
+                nodes_read.set()
+                await asyncio.wait_for(write_committed.wait(), timeout=5)
+            return rows
+
+        async def write_service():
+            await asyncio.wait_for(nodes_read.wait(), timeout=5)
+            await store.upsert_finding(
+                session_id, NetworkService.create(host_ip="192.0.2.1", port=443)
+            )
+            write_committed.set()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(aiosqlite.Cursor, "fetchall", pause_after_nodes)
+            async with asyncio.TaskGroup() as tasks:
+                read = tasks.create_task(client.graph())
+                tasks.create_task(write_service())
+
+        assert read.result() == before
+        after = await client.graph()
+        assert [node["id"] for node in before["nodes"]] == [host_id]
+        assert after["total_nodes"] == 2
+        assert after["total_edges"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+async def test_sdk_graph_keeps_edges_to_stale_nodes(tmp_path):
+    from ether import Ether
+    from ether.schemas.network import NetworkHost, NetworkService
+
+    async with Ether.open(db_path=":memory:", data_dir=str(tmp_path)) as client:
+        store = client.store
+        _, session_id = await store.get_or_create_workspace_session("Graph", "Filtered")
+        host_id = await store.upsert_finding(session_id, NetworkHost.create(ip="192.0.2.1"))
+        service = NetworkService.create(host_ip="192.0.2.1", port=443)
+        service.ttl_seconds = 60
+        service_id = await store.upsert_finding(session_id, service)
+        await store.reconcile_state_decay(session_id, now=datetime.now(UTC) + timedelta(minutes=5))
+
+        filtered = await client.graph(session_id=session_id)
+        full = await client.graph(session_id=session_id, include_stale=True)
+
+        assert set(filtered) == {"session_id", "nodes", "edges", "total_nodes", "total_edges"}
+        assert filtered["session_id"] == session_id
+        assert [node["id"] for node in filtered["nodes"]] == [host_id]
+        assert {node["id"] for node in full["nodes"]} == {host_id, service_id}
+        assert filtered["total_nodes"] == 1
+        assert full["total_nodes"] == 2
+        assert filtered["total_edges"] == full["total_edges"] == 1
+        assert filtered["edges"] == full["edges"]
+        assert filtered["edges"][0]["target_id"] == service_id
 
 
 @pytest.mark.asyncio

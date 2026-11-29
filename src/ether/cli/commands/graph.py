@@ -63,13 +63,11 @@ def _mask_credential_node(node: dict[str, Any], unmask: bool) -> dict[str, Any]:
 
 async def handle_graph_list_nodes(args: Any, context: CliContext) -> int:
     """List finding nodes recorded in an investigation session."""
-    session_id_arg = getattr(args, "session_id", None)
     schema_type = getattr(args, "type", None)
     include_stale = bool(getattr(args, "include_stale", False))
     unmask = bool(getattr(args, "unmask", False))
 
-    async with context.open_store() as store:
-        session_id = await context.resolve_session_id(store, session_id_arg)
+    async with context.open_session(args) as (store, session_id):
         if schema_type:
             nodes = await store.query(
                 schema_type, session_id=session_id, include_stale=include_stale
@@ -523,14 +521,11 @@ async def handle_graph_crown_jewels(args: Any, context: CliContext) -> int:
 
 async def handle_graph_tree(args: Any, context: CliContext) -> int:
     """Render the entire session graph (nodes + edges) as an ASCII hierarchy or JSON."""
-    session_id_arg = getattr(args, "session_id", None)
     include_stale = bool(getattr(args, "include_stale", False))
     unmask = bool(getattr(args, "unmask", False))
 
-    async with context.open_store() as store:
-        session_id = await context.resolve_session_id(store, session_id_arg)
-        nodes = await store.get_all_nodes(session_id, include_stale=include_stale)
-        edges = await store.get_all_edges(session_id)
+    async with context.open_session(args) as (store, session_id):
+        nodes, edges = await store.get_graph(session_id, include_stale=include_stale)
 
     parsed_nodes = [_mask_credential_node(n, unmask=unmask) for n in nodes]
 

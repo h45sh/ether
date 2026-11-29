@@ -48,6 +48,7 @@ from ether.cli.context import (
     EXIT_SUCCESS,
     EXIT_USAGE_ERROR,
     CliContext,
+    SessionArgumentError,
 )
 from ether.cli.formatters import print_error
 
@@ -353,10 +354,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     snap_p.add_argument("session_id", help="Session ID")
     snap_p.add_argument(
-        "--max-tokens", dest="max_tokens", type=int, default=4000, help="Max token budget"
+        "--max-tokens",
+        dest="max_tokens",
+        type=int,
+        help="Max token budget (defaults to configuration)",
     )
     snap_p.add_argument(
-        "--budget", dest="budget", type=int, default=None, help="Alias for --max-tokens"
+        "--budget",
+        dest="budget",
+        type=int,
+        help="Token budget, taking precedence over --max-tokens",
     )
     snap_p.add_argument("--entity-id", dest="entity_id", help="Selected entity node ID")
 
@@ -985,6 +992,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             parser.print_help()
             return EXIT_USAGE_ERROR
 
+    except SessionArgumentError as exc:
+        print_error(str(exc))
+        return EXIT_USAGE_ERROR
     except KeyboardInterrupt:
         print("\n[!] Ether operation interrupted by user.", file=sys.stderr)
         return EXIT_RUNTIME_ERROR

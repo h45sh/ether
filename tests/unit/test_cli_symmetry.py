@@ -1,10 +1,12 @@
 """Unit tests verifying CLI and MCP parameter symmetry and harmonization."""
 
+import json
+
 import pytest
 
 from ether.cli.commands.telemetry import handle_telemetry_snapshot
 from ether.cli.context import CliContext
-from ether.cli.router import build_parser, normalize_cli_args
+from ether.cli.router import build_parser, main, normalize_cli_args
 from ether.graph.store import GraphStore
 from ether.schemas.network import NetworkHost
 
@@ -106,3 +108,84 @@ async def test_telemetry_snapshot_budget_and_max_tokens_parity(tmp_path):
     ret2 = await handle_telemetry_snapshot(ArgsMaxTokens(), context)
     assert ret1 == 0
     assert ret2 == 0
+
+
+@pytest.mark.fast
+def test_cli_invalid_pin_falls_back_to_default(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("ETHER_SESSION_ID", raising=False)
+    argv = ["--data-dir", str(tmp_path), "--db", str(tmp_path / "graph.db"), "--json", "status"]
+    assert main(argv) == 0
+    default_id = json.loads(capsys.readouterr().out)["session_id"]
+
+    pin = tmp_path / "active_session"
+    pin.write_bytes(b"\xff")
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["session_id"] == default_id
+
+    pin.write_text("missing-session\n", encoding="utf-8")
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["session_id"] == default_id
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("command", ["status", "ps", "report"])
+def test_cli_dual_session_forms_select_the_same_session(tmp_path, capsys, command):
+    argv = ["--data-dir", str(tmp_path), "--db", str(tmp_path / "graph.db"), "--json", command]
+    for session_args in (
+        ["selected"],
+        ["-s", "selected"],
+        ["--session-id=selected"],
+        ["selected", "--session-id", "selected"],
+    ):
+        assert main(argv + session_args) == 0
+        assert json.loads(capsys.readouterr().out)["session_id"] == "selected"
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("command", ["status", "ps", "report"])
+def test_cli_conflicting_session_ids_return_usage_error(tmp_path, capsys, command):
+    argv = ["--data-dir", str(tmp_path), command, "positional", "-s", "option"]
+    assert main(argv) == 2
+    assert "Conflicting session IDs provided: 'positional' vs 'option'." in capsys.readouterr().err
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("command", [("ps",), ("graph", "tree"), ("report",)])
+def test_cli_session_selection_precedence(tmp_path, monkeypatch, capsys, command):
+    argv = ["--data-dir", str(tmp_path), "--db", str(tmp_path / "graph.db"), "--json"]
+    assert main(argv + ["session", "create", "Pinned"]) == 0
+    pinned_id = json.loads(capsys.readouterr().out)["session_id"]
+    assert main(argv + ["session", "use", pinned_id]) == 0
+    capsys.readouterr()
+
+    monkeypatch.delenv("ETHER_SESSION_ID", raising=False)
+    assert main(argv + list(command)) == 0
+    assert json.loads(capsys.readouterr().out)["session_id"] == pinned_id
+
+    monkeypatch.setenv("ETHER_SESSION_ID", " environment-session ")
+    assert main(argv + list(command)) == 0
+    assert json.loads(capsys.readouterr().out)["session_id"] == "environment-session"
+
+    assert main(argv + list(command) + ["explicit-session"]) == 0
+    assert json.loads(capsys.readouterr().out)["session_id"] == "explicit-session"
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("session", "close"),
+        ("graph", "export"),
+        ("telemetry", "snapshot"),
+        ("telemetry", "diff"),
+        ("drift", "export-baseline"),
+    ],
+)
+def test_cli_explicit_only_commands_require_session_id(tmp_path, monkeypatch, capsys, command):
+    monkeypatch.setenv("ETHER_SESSION_ID", "environment-session")
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--data-dir", str(tmp_path), *command])
+
+    assert exc.value.code == 2
+    assert "session_id" in capsys.readouterr().err
