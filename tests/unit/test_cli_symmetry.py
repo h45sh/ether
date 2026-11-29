@@ -150,7 +150,7 @@ def test_cli_conflicting_session_ids_return_usage_error(tmp_path, capsys, comman
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize("command", [("ps",), ("graph", "tree")])
+@pytest.mark.parametrize("command", [("ps",), ("graph", "tree"), ("report",)])
 def test_cli_session_selection_precedence(tmp_path, monkeypatch, capsys, command):
     argv = ["--data-dir", str(tmp_path), "--json"]
     assert main(argv + ["session", "create", "Pinned"]) == 0

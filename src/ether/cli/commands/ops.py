@@ -133,8 +133,7 @@ async def handle_report(args: Any, context: CliContext) -> int:
 
     async with context.open_session(args) as (store, session_id):
         sess = await store.get_session(session_id) or {}
-        nodes = await store.get_all_nodes(session_id)
-        edges = await store.get_all_edges(session_id)
+        nodes, edges = await store.get_graph(session_id)
 
     masked_nodes = [_mask_credential_node(n, unmask=unmask) for n in nodes]
     payload: Dict[str, Any] = {
