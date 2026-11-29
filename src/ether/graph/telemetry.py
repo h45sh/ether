@@ -5,12 +5,13 @@ for autonomous agents, fulfilling Epoch 2 (Agent Telemetry Protocol).
 """
 
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from ether.common.algorithms import knapsack_01
 from ether.graph.analytics import GraphAnalyticsEngine
-from ether.graph.store import GraphStore
+from ether.graph.store import GraphStore, SessionSealedError
 from ether.schemas.base import BaseFinding
 
 
@@ -213,18 +214,31 @@ class GraphTelemetryCompiler:
 
         Can be queried by exact `action_id` (action-scoped diff) or `baseline_timestamp`.
         """
-        # 1. Reconcile state decay deterministically before computing delta
-        decay_info = await self.store.reconcile_state_decay(self.session_id)
-        status_counts = decay_info.get("status_breakdown") or decay_info.get("status_counts", {})
+        decay_info = None
+        if not await self.store.is_session_closed(self.session_id):
+            try:
+                decay_info = await self.store.reconcile_state_decay(self.session_id)
+            except SessionSealedError:
+                # The write guard rejected reconciliation after the session was sealed.
+                pass
+
+        nodes = await self.store.get_all_nodes(self.session_id, include_stale=True)
+        if decay_info is None:
+            status_counts = Counter(n.get("status") or "confirmed" for n in nodes)
+            transitions = []
+        else:
+            status_counts = decay_info.get("status_breakdown") or decay_info.get(
+                "status_counts", {}
+            )
+            transitions = decay_info.get("transitions", [])
+
         status_breakdown = {
             "confirmed": status_counts.get("confirmed", 0),
             "flapping": status_counts.get("flapping", 0),
             "stale": status_counts.get("stale", 0),
         }
-        transitions = decay_info.get("transitions", [])
         transition_map = {t["id"]: t for t in transitions}
 
-        nodes = await self.store.get_all_nodes(self.session_id, include_stale=True)
         edges = await self.store.get_all_edges(self.session_id)
         node_map = {n["id"]: n for n in nodes}
 

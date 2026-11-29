@@ -141,6 +141,10 @@ def _cached_node_id(schema_type: str, pik_items: tuple) -> str:
     return hashlib.sha256(f"{schema_type}:{pik_str}".encode()).hexdigest()
 
 
+class SessionSealedError(PermissionError):
+    """A write was rejected by the Forensic Sealing guard."""
+
+
 class GraphStore:
     """Manages workspaces, sessions, and stateful entity graphs."""
 
@@ -361,7 +365,7 @@ class GraphStore:
                     st = row[0] if row else "ACTIVE"
                     self._session_status_cache[session_id] = st
                 if st == "CLOSED":
-                    raise PermissionError(
+                    raise SessionSealedError(
                         f"Session '{session_id}' is forensically sealed and closed."
                     )
             return await func(db, *args, **kwargs)

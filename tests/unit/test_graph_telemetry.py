@@ -1,7 +1,10 @@
 """Unit tests for GraphTelemetryCompiler (Agent Telemetry Protocol)."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
+from ether.graph import decay
 from ether.graph.store import GraphStore
 from ether.graph.telemetry import GraphTelemetryCompiler
 from ether.schemas.network import NetworkHost, NetworkService
@@ -77,9 +80,10 @@ async def test_compile_telemetry_snapshot_with_selected_entity(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_compute_graph_diff_zero_tokens(tmp_path):
+@pytest.mark.parametrize("sealed", [False, True])
+async def test_compute_graph_diff_zero_tokens(tmp_path, sealed):
     """Verify set-theoretic graph delta computation since baseline timestamp."""
-    db_file = str(tmp_path / "diff_test.db")
+    db_file = ":memory:" if sealed else str(tmp_path / "diff_test.db")
     store = GraphStore(db_file)
     await store.initialize()
 
@@ -106,6 +110,9 @@ async def test_compute_graph_diff_zero_tokens(tmp_path):
     s2 = NetworkService.create(host_ip="10.0.0.2", port=22, service_name="ssh")
     await store.upsert_finding(sess_id, s2)
 
+    if sealed:
+        await store.close_session(sess_id)
+
     compiler = GraphTelemetryCompiler(store, sess_id)
     diff = await compiler.compute_graph_diff(baseline_timestamp=baseline)
 
@@ -123,9 +130,10 @@ async def test_compute_graph_diff_zero_tokens(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_compute_graph_diff_by_action_id(tmp_path):
+@pytest.mark.parametrize("sealed", [False, True])
+async def test_compute_graph_diff_by_action_id(tmp_path, sealed):
     """Verify deterministic set-theoretic graph delta computation by action_id."""
-    db_file = str(tmp_path / "action_diff_test.db")
+    db_file = ":memory:" if sealed else str(tmp_path / "action_diff_test.db")
     store = GraphStore(db_file)
     await store.initialize()
 
@@ -141,6 +149,9 @@ async def test_compute_graph_diff_by_action_id(tmp_path):
     h1_update = NetworkHost.create(ip="10.0.0.1", hostname="updated.local")
     s2 = NetworkService.create(host_ip="10.0.0.1", port=443, service_name="https")
     await store.upsert_findings_batch(sess_id, [h1_update, s2], action_id="action-002")
+
+    if sealed:
+        await store.close_session(sess_id)
 
     compiler = GraphTelemetryCompiler(store, sess_id)
     diff = await compiler.compute_graph_diff(action_id="action-002")
@@ -218,3 +229,77 @@ async def test_compute_graph_diff_with_temporal_decay_and_anchoring(tmp_path):
     assert diff2["status_breakdown"]["confirmed"] >= 1
 
     await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unrelated_error", [False, True])
+async def test_graph_diff_permission_failure_when_sealing_wins(monkeypatch, unrelated_error):
+    store = GraphStore(":memory:")
+    await store.initialize()
+    try:
+        workspace_id = await store.create_workspace("Race")
+        session_id = await store.create_session(workspace_id, "Race")
+        await store.upsert_findings_batch(
+            session_id, [NetworkHost.create(ip="10.0.0.1")], action_id="scan"
+        )
+        reconcile = store.reconcile_state_decay
+        failure = PermissionError("Decay access denied")
+
+        async def seal_before_reconciliation(session_id):
+            await store.close_session(session_id)
+            if unrelated_error:
+                raise failure
+            return await reconcile(session_id)
+
+        monkeypatch.setattr(store, "reconcile_state_decay", seal_before_reconciliation)
+        compiler = GraphTelemetryCompiler(store, session_id)
+        if unrelated_error:
+            with pytest.raises(PermissionError) as exc:
+                await compiler.compute_graph_diff(action_id="scan")
+            assert exc.value is failure
+        else:
+            diff = await compiler.compute_graph_diff(action_id="scan")
+            assert diff["status_breakdown"] == {"confirmed": 1, "flapping": 0, "stale": 0}
+            assert diff["added_nodes"][0]["status"] == "confirmed"
+        assert await store.is_session_closed(session_id)
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sealed", [False, True])
+async def test_graph_diff_after_ttl_expiry(monkeypatch, sealed):
+    store = GraphStore(":memory:")
+    await store.initialize()
+    try:
+        workspace_id = await store.create_workspace("Expiry")
+        session_id = await store.create_session(workspace_id, "Expiry")
+        host = NetworkHost.create(ip="10.0.0.1", ttl_seconds=60)
+        await store.upsert_findings_batch(session_id, [host], action_id="scan")
+
+        compiler = GraphTelemetryCompiler(store, session_id)
+        before_expiry = await compiler.compute_graph_diff(action_id="scan")
+        assert before_expiry["status_breakdown"] == {"confirmed": 1, "flapping": 0, "stale": 0}
+        if sealed:
+            await store.close_session(session_id)
+        nodes_before = await store.get_all_nodes(session_id, include_stale=True)
+        events_before = await store.get_event_log(session_id)
+        after_expiry = datetime.now(UTC) + timedelta(hours=1)
+
+        class ExpiredClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return after_expiry.astimezone(tz)
+
+        monkeypatch.setattr(decay, "datetime", ExpiredClock)
+        diff = await compiler.compute_graph_diff(action_id="scan")
+        if sealed:
+            assert diff == before_expiry
+            assert await store.get_all_nodes(session_id, include_stale=True) == nodes_before
+            assert await store.get_event_log(session_id) == events_before
+        else:
+            assert diff["status_breakdown"] == {"confirmed": 0, "flapping": 0, "stale": 1}
+            assert diff["added_nodes"][0]["new_attributes"] == {"status": "stale"}
+            assert diff["added_nodes"][0]["previous_attributes"] == {"status": "confirmed"}
+    finally:
+        await store.close()
