@@ -161,8 +161,7 @@ class Ether:
     ) -> Dict[str, Any]:
         """Return the full entity graph (nodes and edges) for the session."""
         sid = session_id or self.session_id or ""
-        nodes = await self.store.get_all_nodes(sid, include_stale=include_stale)
-        edges = await self.store.get_all_edges(sid)
+        nodes, edges = await self.store.get_graph(sid, include_stale=include_stale)
         return {
             "session_id": sid,
             "nodes": nodes,

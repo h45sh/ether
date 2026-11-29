@@ -1163,18 +1163,27 @@ class GraphStore:
         self, session_id: str, schema_type: Optional[str] = None, include_stale: bool = False
     ) -> List[Dict]:
         async with self._get_read_conn() as db:
-            db.row_factory = aiosqlite.Row
-            query = "SELECT * FROM nodes WHERE session_id = ?"
-            params: List[Any] = [session_id]
-            if not include_stale:
-                query += " AND status != 'stale'"
-            if schema_type:
-                query += " AND schema_type = ?"
-                params.append(schema_type)
-            query += " ORDER BY updated_at DESC"
-            cursor = await db.execute(query, params)
+            return await self._read_session_nodes(db, session_id, schema_type, include_stale)
+
+    async def _read_session_nodes(
+        self,
+        db: aiosqlite.Connection,
+        session_id: str,
+        schema_type: Optional[str],
+        include_stale: bool,
+    ) -> List[Dict]:
+        db.row_factory = aiosqlite.Row
+        query = "SELECT * FROM nodes WHERE session_id = ?"
+        params: List[Any] = [session_id]
+        if not include_stale:
+            query += " AND status != 'stale'"
+        if schema_type:
+            query += " AND schema_type = ?"
+            params.append(schema_type)
+        query += " ORDER BY updated_at DESC"
+        async with db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
-            return [self._hydrate_row(r) for r in rows]
+        return [self._hydrate_row(r) for r in rows]
 
     async def sync_vectors_batch(self, findings: List[BaseFinding], session_id: str = "") -> int:
         """Compute and store offline vector embeddings for a batch of findings in vec_findings."""
@@ -1277,10 +1286,28 @@ class GraphStore:
 
     async def get_all_edges(self, session_id: str) -> List[Dict]:
         async with self._get_read_conn() as db:
-            db.row_factory = aiosqlite.Row
-            cursor = await db.execute("SELECT * FROM edges WHERE session_id = ?", (session_id,))
+            return await self._read_session_edges(db, session_id)
+
+    async def _read_session_edges(self, db: aiosqlite.Connection, session_id: str) -> List[Dict]:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM edges WHERE session_id = ?", (session_id,)) as cursor:
             rows = await cursor.fetchall()
-            return [dict(r) for r in rows]
+        return [dict(r) for r in rows]
+
+    async def get_graph(
+        self, session_id: str, schema_type: Optional[str] = None, include_stale: bool = False
+    ) -> tuple[List[Dict], List[Dict]]:
+        """Read filtered nodes and all session edges from the same committed view."""
+        async with self._get_read_conn() as db:
+            try:
+                async with db.execute("BEGIN"):
+                    nodes = await self._read_session_nodes(
+                        db, session_id, schema_type, include_stale
+                    )
+                    edges = await self._read_session_edges(db, session_id)
+            finally:
+                await db.rollback()
+        return nodes, edges
 
     async def get_workspace_nodes(self, workspace_id: str) -> List[Dict]:
         async with self._get_read_conn() as db:
