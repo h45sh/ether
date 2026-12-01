@@ -196,3 +196,47 @@ def test_container_runner_hardened_flags(monkeypatch):
         )
         assert "--network=bridge" in cmd_net
         assert "--network=host" not in cmd_net
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+async def test_write_queue_rolls_back_entire_batch_after_mutation_failure():
+    import asyncio
+
+    import aiosqlite
+
+    from ether.graph.write_queue import WriteQueue
+
+    async with aiosqlite.connect(":memory:") as db:
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def connection():
+            yield db
+
+        await db.execute("CREATE TABLE writes (value TEXT)")
+        writer = WriteQueue(connection, max_batch_size=2)
+
+        async def insert(conn, value):
+            await conn.execute("INSERT INTO writes VALUES (?)", (value,))
+
+        async def fail_after_insert(conn):
+            await insert(conn, "partial")
+            raise RuntimeError("write failed")
+
+        try:
+            results = await asyncio.gather(
+                writer.enqueue_mutation(insert, "peer"),
+                writer.enqueue_mutation(fail_after_insert),
+                return_exceptions=True,
+            )
+            assert all(isinstance(result, RuntimeError) for result in results)
+            assert str(results[1]) == "write failed"
+            async with db.execute("SELECT value FROM writes") as cursor:
+                assert await cursor.fetchall() == []
+
+            await writer.enqueue_mutation(insert, "retry")
+            async with db.execute("SELECT value FROM writes") as cursor:
+                assert await cursor.fetchall() == [("retry",)]
+        finally:
+            await asyncio.wait_for(writer.close(), timeout=1)

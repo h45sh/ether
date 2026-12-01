@@ -187,163 +187,143 @@ class WriteQueue:
 
     async def _execute_tx_batch(self, batch: List[WriteTask]) -> None:
         """Execute a batch of transactional writes inside a single BEGIN IMMEDIATE transaction."""
-        async with self._get_conn_factory() as db:
-            try:
-                if not db.in_transaction:
-                    await db.execute("BEGIN IMMEDIATE")
-            except Exception as begin_err:
-                for _, _, _, fut, _, _ in batch:
-                    if not fut.cancelled() and not fut.done():
-                        fut.set_exception(begin_err)
-                for _ in batch:
-                    if self._queue:
-                        self._queue.task_done()
-                return
-
-            results: List[Tuple[asyncio.Future[Any], Any, Optional[Exception]]] = []
-            upserts: List[WriteTask] = []
-            others: List[WriteTask] = []
-
-            for item in batch:
-                func, _args, _kwargs, fut, is_upsert, _tx = item
-                if (
-                    is_upsert or getattr(func, "__name__", "") == "_raw_upsert_findings_batch"
-                ) and not fut.cancelled():
-                    upserts.append(item)
-                else:
-                    others.append(item)
-
-            if upserts:
-                from collections import defaultdict
-
-                grouped = defaultdict(list)
-                for func, args, kwargs, fut, is_upsert, _tx in upserts:
-                    s_id = args[0] if len(args) > 0 else kwargs.get("session_id")
-                    f_list = args[1] if len(args) > 1 else kwargs.get("findings", [])
-                    a_id = args[2] if len(args) > 2 else kwargs.get("action_id")
-                    grouped[(func, s_id, a_id)].append((list(f_list), fut, is_upsert))
-
-                for (func, s_id, a_id), items in grouped.items():
-                    combined: List[Any] = []
-                    for f_list, _fut, _is_upsert in items:
-                        combined.extend(f_list)
-                    try:
-                        res = await func(db, s_id, combined, a_id)
-                        all_nids, _u_nids, parent_nodes, assoc_nodes = res
-
-                        if len(all_nids) == len(combined):
-                            offset = 0
-                            for f_list, fut, is_upsert in items:
-                                count = len(f_list)
-                                caller_nids = list(all_nids[offset : offset + count])
-                                offset += count
-                                if fut.cancelled() or fut.done():
-                                    continue
-                                caller_unique: List[str] = []
-                                seen_caller: set[str] = set()
-                                caller_pik_map: Dict[str, str] = {}
-                                for f_obj, nid in zip(f_list, caller_nids, strict=True):
-                                    caller_pik_map[_pik_lookup_key(f_obj)] = nid
-                                    if nid not in seen_caller:
-                                        seen_caller.add(nid)
-                                        caller_unique.append(nid)
-
-                                if is_upsert:
-                                    caller_res: Any = UpsertResult(
-                                        node_ids=caller_nids,
-                                        unique_node_ids=caller_unique,
-                                        parent_nodes=parent_nodes,
-                                        assoc_nodes=assoc_nodes,
-                                        pik_to_node_id=caller_pik_map,
-                                    )
-                                else:
-                                    caller_res = (
-                                        caller_nids,
-                                        caller_unique,
-                                        parent_nodes,
-                                        assoc_nodes,
-                                    )
-                                results.append((fut, caller_res, None))
-                        else:
-                            # Fallback if upsert_fn returned deduplicated IDs rather than 1:1 per input
-                            pik_to_nid: Dict[str, str] = {}
-                            for finding_obj, nid in zip(combined, all_nids, strict=False):
-                                pik_to_nid[_pik_lookup_key(finding_obj)] = nid
-
-                            for f_list, fut, is_upsert in items:
-                                if fut.cancelled() or fut.done():
-                                    continue
-                                caller_nids = []
-                                caller_unique = []
-                                seen_caller = set()
-                                caller_pik_map = {}
-                                for f_obj in f_list:
-                                    key = _pik_lookup_key(f_obj)
-                                    nid = pik_to_nid.get(key, "")
-                                    if nid:
-                                        caller_nids.append(nid)
-                                        caller_pik_map[key] = nid
-                                        if nid not in seen_caller:
-                                            seen_caller.add(nid)
-                                            caller_unique.append(nid)
-
-                                if is_upsert:
-                                    caller_res = UpsertResult(
-                                        node_ids=caller_nids,
-                                        unique_node_ids=caller_unique,
-                                        parent_nodes=parent_nodes,
-                                        assoc_nodes=assoc_nodes,
-                                        pik_to_node_id=caller_pik_map,
-                                    )
-                                else:
-                                    caller_res = (
-                                        caller_nids,
-                                        caller_unique,
-                                        parent_nodes,
-                                        assoc_nodes,
-                                    )
-                                results.append((fut, caller_res, None))
-                    except Exception as ex:
-                        for _f_list, fut, _is_upsert in items:
-                            if not fut.cancelled() and not fut.done():
-                                results.append((fut, None, ex))
-
-            for func, args, kwargs, fut, _is_upsert, _tx in others:
-                if fut.cancelled():
-                    results.append((fut, None, None))
-                    continue
+        try:
+            async with self._get_conn_factory() as db:
                 try:
-                    res = await func(db, *args, **kwargs)
-                    results.append((fut, res, None))
-                except Exception as ex:
-                    results.append((fut, None, ex))
-
-            try:
-                await db.commit()
-            except Exception as commit_err:
-                if db.in_transaction:
-                    try:
-                        await db.rollback()
-                    except Exception:
-                        pass
-                for fut, _, _ in results:
-                    if not fut.cancelled() and not fut.done():
-                        fut.set_exception(commit_err)
+                    await db.execute("BEGIN IMMEDIATE")
+                    results = await self._apply_tx_batch(db, batch)
+                    await db.commit()
+                except BaseException:
+                    await db.rollback()
+                    raise
+        except asyncio.CancelledError:
+            for _, _, _, fut, _, _ in batch:
+                fut.cancel()
+            raise
+        except Exception as exc:
+            for _, _, _, fut, _, _ in batch:
+                if not fut.done():
+                    fut.set_exception(exc)
+        else:
+            for fut, result in results:
+                if not fut.done():
+                    fut.set_result(result)
+        finally:
+            if self._queue is not None:
                 for _ in batch:
-                    if self._queue:
-                        self._queue.task_done()
-                return
-
-            for fut, res, err in results:
-                if not fut.cancelled() and not fut.done():
-                    if err is not None:
-                        fut.set_exception(err)
-                    else:
-                        fut.set_result(res)
-
-            for _ in batch:
-                if self._queue:
                     self._queue.task_done()
+
+    async def _apply_tx_batch(
+        self, db: Any, batch: List[WriteTask]
+    ) -> List[Tuple[asyncio.Future[Any], Any]]:
+        """Coalesce compatible upserts and map their results back to each queued caller."""
+        results: List[Tuple[asyncio.Future[Any], Any]] = []
+        upserts: List[WriteTask] = []
+        others: List[WriteTask] = []
+
+        for item in batch:
+            func, _args, _kwargs, fut, is_upsert, _tx = item
+            if (
+                is_upsert or getattr(func, "__name__", "") == "_raw_upsert_findings_batch"
+            ) and not fut.cancelled():
+                upserts.append(item)
+            else:
+                others.append(item)
+
+        if upserts:
+            from collections import defaultdict
+
+            grouped = defaultdict(list)
+            for func, args, kwargs, fut, is_upsert, _tx in upserts:
+                s_id = args[0] if len(args) > 0 else kwargs.get("session_id")
+                f_list = args[1] if len(args) > 1 else kwargs.get("findings", [])
+                a_id = args[2] if len(args) > 2 else kwargs.get("action_id")
+                grouped[(func, s_id, a_id)].append((list(f_list), fut, is_upsert))
+
+            for (func, s_id, a_id), items in grouped.items():
+                combined: List[Any] = []
+                for f_list, _fut, _is_upsert in items:
+                    combined.extend(f_list)
+                res = await func(db, s_id, combined, a_id)
+                all_nids, _u_nids, parent_nodes, assoc_nodes = res
+
+                if len(all_nids) == len(combined):
+                    offset = 0
+                    for f_list, fut, is_upsert in items:
+                        count = len(f_list)
+                        caller_nids = list(all_nids[offset : offset + count])
+                        offset += count
+                        if fut.cancelled() or fut.done():
+                            continue
+                        caller_unique: List[str] = []
+                        seen_caller: set[str] = set()
+                        caller_pik_map: Dict[str, str] = {}
+                        for f_obj, nid in zip(f_list, caller_nids, strict=True):
+                            caller_pik_map[_pik_lookup_key(f_obj)] = nid
+                            if nid not in seen_caller:
+                                seen_caller.add(nid)
+                                caller_unique.append(nid)
+
+                        if is_upsert:
+                            caller_res: Any = UpsertResult(
+                                node_ids=caller_nids,
+                                unique_node_ids=caller_unique,
+                                parent_nodes=parent_nodes,
+                                assoc_nodes=assoc_nodes,
+                                pik_to_node_id=caller_pik_map,
+                            )
+                        else:
+                            caller_res = (
+                                caller_nids,
+                                caller_unique,
+                                parent_nodes,
+                                assoc_nodes,
+                            )
+                        results.append((fut, caller_res))
+                else:
+                    # Fallback if upsert_fn returned deduplicated IDs rather than 1:1 per input
+                    pik_to_nid: Dict[str, str] = {}
+                    for finding_obj, nid in zip(combined, all_nids, strict=False):
+                        pik_to_nid[_pik_lookup_key(finding_obj)] = nid
+
+                    for f_list, fut, is_upsert in items:
+                        if fut.cancelled() or fut.done():
+                            continue
+                        caller_nids = []
+                        caller_unique = []
+                        seen_caller = set()
+                        caller_pik_map = {}
+                        for f_obj in f_list:
+                            key = _pik_lookup_key(f_obj)
+                            nid = pik_to_nid.get(key, "")
+                            if nid:
+                                caller_nids.append(nid)
+                                caller_pik_map[key] = nid
+                                if nid not in seen_caller:
+                                    seen_caller.add(nid)
+                                    caller_unique.append(nid)
+
+                        if is_upsert:
+                            caller_res = UpsertResult(
+                                node_ids=caller_nids,
+                                unique_node_ids=caller_unique,
+                                parent_nodes=parent_nodes,
+                                assoc_nodes=assoc_nodes,
+                                pik_to_node_id=caller_pik_map,
+                            )
+                        else:
+                            caller_res = (
+                                caller_nids,
+                                caller_unique,
+                                parent_nodes,
+                                assoc_nodes,
+                            )
+                        results.append((fut, caller_res))
+        for func, args, kwargs, fut, _is_upsert, _tx in others:
+            if not fut.cancelled():
+                res = await func(db, *args, **kwargs)
+                results.append((fut, res))
+        return results
 
     async def close(self) -> None:
         """Gracefully drain the write queue and stop the background task."""

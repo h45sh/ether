@@ -761,11 +761,8 @@ class ExecutionSession:
     ) -> None:
         """Finalize spooling, persist event log, emit terminal events, and notify listeners."""
         elapsed = asyncio.get_event_loop().time() - start_time
-        job.completed_at = datetime.now(UTC)
-        self._finalize_action_spool(action, job, log_file_path, end_label, err_msg)
-
-        if self.store is not None:
-            try:
+        try:
+            if self.store is not None:
                 buf_output = "".join(self.get_output_history(action.action_id))
                 if len(buf_output) > 200_000:
                     db_output = (
@@ -776,22 +773,42 @@ class ExecutionSession:
                 else:
                     db_output = buf_output
 
-                await self.store.append_event(
-                    str(action.session_id),
-                    action,
-                    {"output": db_output, "log_file": log_file_path, "error": err_msg},
-                    command_summary + (f" (failed: {err_msg})" if err_msg else ""),
-                )
-                if str(action.action_id) in self.closed_job_ids:
-                    if remove_if_closed:
-                        self.remove_job(action.action_id)
-                    else:
-                        await self.store.mark_event_closed(
-                            str(action.action_id), session_id=str(action.session_id)
-                        )
-            except Exception:
-                pass
+                session_id = str(action.session_id)
+                result = {"output": db_output, "log_file": log_file_path, "error": err_msg}
+                message = command_summary + (f" (failed: {err_msg})" if err_msg else "")
+                event_error = None
+                try:
+                    try:
+                        await self.store.append_event(session_id, action, result, message)
+                    except Exception:
+                        await self.store.append_event(session_id, action, result, message)
+                except Exception as exc:
+                    event_error = f"Failed to append action event after retry: {exc}"
+                else:
+                    if str(action.action_id) in self.closed_job_ids:
+                        if remove_if_closed:
+                            self.remove_job(action.action_id)
+                        else:
+                            try:
+                                await self.store.mark_event_closed(
+                                    str(action.action_id), session_id=session_id
+                                )
+                            except Exception as exc:
+                                event_error = f"Failed to mark action event closed: {exc}"
 
+                if event_error:
+                    err_msg = f"{err_msg}. {event_error}" if err_msg else event_error
+        except asyncio.CancelledError:
+            cancellation = "Job cancelled during action event persistence"
+            err_msg = f"{err_msg}. {cancellation}" if err_msg else cancellation
+
+        if err_msg is not None:
+            job.status = JobStatusEnum.FAILED
+            job.error_snippet = err_msg
+        elif job.status == JobStatusEnum.RUNNING:
+            job.status = JobStatusEnum.DONE
+        job.completed_at = datetime.now(UTC)
+        self._finalize_action_spool(action, job, log_file_path, end_label, err_msg)
         self._notify_status(job)
 
         if job.status == JobStatusEnum.DONE:
@@ -941,17 +958,10 @@ class ExecutionSession:
             ):
                 pass
 
-            if job.status == JobStatusEnum.RUNNING:
-                job.status = JobStatusEnum.DONE
-
         except asyncio.CancelledError:
             err_msg = "Job cancelled"
-            job.status = JobStatusEnum.FAILED
-            job.error_snippet = err_msg
         except Exception as e:
-            job.status = JobStatusEnum.FAILED
-            err_msg = str(e)
-            job.error_snippet = err_msg
+            err_msg = str(e) or type(e).__name__
             await self._append_chunk(
                 action.action_id,
                 f"[Privileged execution error: {e}]\n",
@@ -1032,16 +1042,25 @@ class ExecutionSession:
             nonlocal last_flush
             if not finding_buffer:
                 return
-            to_flush = list(finding_buffer)
-            finding_buffer.clear()
-            last_flush = asyncio.get_event_loop().time()
             if self.store is not None:
+                to_flush = list(finding_buffer)
+                session_id = str(action.session_id)
+                action_id = str(action.action_id)
                 try:
                     await self.store.upsert_findings_batch(
-                        str(action.session_id), to_flush, action_id=str(action.action_id)
+                        session_id, to_flush, action_id=action_id
                     )
                 except Exception:
-                    pass
+                    try:
+                        await self.store.upsert_findings_batch(
+                            session_id, to_flush, action_id=action_id
+                        )
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"Failed to persist {len(to_flush)} finding(s) after retry: {exc}"
+                        ) from exc
+            finding_buffer.clear()
+            last_flush = asyncio.get_event_loop().time()
 
         try:
             async for finding in adapter.execute_action(
@@ -1056,16 +1075,10 @@ class ExecutionSession:
                     await flush_findings()
 
             await flush_findings()
-            if job.status == JobStatusEnum.RUNNING:
-                job.status = JobStatusEnum.DONE
         except asyncio.CancelledError:
             err_msg = "Job cancelled"
-            job.status = JobStatusEnum.FAILED
-            job.error_snippet = err_msg
         except Exception as e:
-            err_msg = str(e)
-            job.status = JobStatusEnum.FAILED
-            job.error_snippet = err_msg
+            err_msg = str(e) or type(e).__name__
         finally:
             await self._complete_action_execution(
                 action=action,

@@ -750,3 +750,78 @@ async def test_execution_session_single_spool_deque_and_audit_record(tmp_path):
     assert records[0]["action_id"] == str(action.action_id)
 
     await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "recover"),
+    [("finding", False), ("finding", True), ("event", False), ("event", True), ("cancel", False)],
+)
+async def test_execution_session_retries_and_reports_persistence_failures(
+    tmp_path, monkeypatch, failure, recover
+):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from ether.core.session import ExecutionFailed
+
+    store = GraphStore(":memory:")
+    try:
+        await store.initialize()
+        workspace_id = await store.create_workspace("TestWS")
+        session_id = await store.create_session(workspace_id, "TestSess")
+        registry = ToolRegistry()
+        session = ExecutionSession(
+            store=store,
+            gateway=ActionGateway(registry, store),
+            registry=registry,
+            command_runner=FakeInMemoryRunner(),
+            data_dir=str(tmp_path),
+        )
+        action = ActionRequest(
+            session_id=UUID(session_id),
+            tool_name="nmap",
+            params={"flags": "-p 80 10.0.0.1"},
+            triggered_by=ActionSource.USER,
+            is_explicit_shell=True,
+        )
+        method = "upsert_findings_batch" if failure == "finding" else "append_event"
+        original = getattr(store, method)
+
+        async def persist(*args, **kwargs):
+            if failure == "cancel":
+                raise asyncio.CancelledError
+            if recover and write.await_count == 2:
+                return await original(*args, **kwargs)
+            raise RuntimeError("disk unavailable")
+
+        write = AsyncMock(side_effect=persist)
+        monkeypatch.setattr(store, method, write)
+
+        job_id = await session.dispatch(action)
+        events = [event async for event in session.subscribe(job_id)]
+        job = session.get_job(job_id)
+        assert job is not None
+        if failure == "cancel":
+            assert write.await_count == 1
+            assert job.status == JobStatusEnum.FAILED
+            assert isinstance(events[-1], ExecutionFailed)
+            assert "cancelled during action event persistence" in events[-1].error
+            return
+
+        assert write.await_count == 2
+        first, second = write.await_args_list
+        assert first == second
+        if failure == "finding":
+            assert len(first.args[1]) == 1
+        if recover:
+            assert job.status == JobStatusEnum.DONE
+            assert isinstance(events[-1], ExecutionCompleted)
+        else:
+            assert job.status == JobStatusEnum.FAILED
+            assert isinstance(events[-1], ExecutionFailed)
+            assert job.error_snippet == events[-1].error
+            assert failure in events[-1].error.lower()
+            assert "disk unavailable" in events[-1].error
+    finally:
+        await store.close()
