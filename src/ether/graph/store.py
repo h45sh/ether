@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -594,7 +595,8 @@ class GraphStore:
 
         data_dir = getattr(getattr(self._settings, "paths", None), "data_dir", None)
         sealer = SessionSealer(store=self, data_dir=data_dir)
-        await sealer.seal_session(session_id, private_key=private_key)
+        rotation = self._crypto_engine.rotation_metadata() if self._crypto_engine else None
+        await sealer.seal_session(session_id, private_key=private_key, key_rotation=rotation)
 
     async def verify_session_seal(
         self,
@@ -608,6 +610,8 @@ class GraphStore:
             return False, f"Session '{session_id}' is not CLOSED."
         data_dir = getattr(getattr(self._settings, "paths", None), "data_dir", None)
         if self.db_path == ":memory:" and data_dir is None:
+            if require_trusted_key or public_key is not None:
+                return False, "In-memory session has no persisted seal receipt to verify."
             return True, "In-memory closed session verified."
         from ether.common.session_sealer import SessionSealer
 
@@ -1381,12 +1385,36 @@ class GraphStore:
         dest_db_path: str,
         redact_credentials: bool = True,
     ) -> None:
-        """Export session metadata, nodes, edges, and event_log rows to a new SQLite database."""
+        """Export a session, publishing redacted databases only to a new destination."""
+        if not redact_credentials:
+            await self._export_session_database(session_id, dest_db_path, redact_credentials)
+            return
+
+        destination = os.path.abspath(dest_db_path)
+        if os.path.lexists(destination):
+            raise FileExistsError(f"Redacted export requires a new destination: {destination}")
+        parent = os.path.dirname(destination)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".ether-export-") as staging:
+            staged_db = os.path.join(staging, "session.db")
+            await self._export_session_database(session_id, staged_db, redact_credentials)
+            os.link(staged_db, destination)
+
+    async def _export_session_database(
+        self, session_id: str, dest_db_path: str, redact_credentials: bool
+    ) -> None:
+        """Copy one session to a SQLite database, filtering values before they reach disk."""
         dest_store = GraphStore(dest_db_path)
         await dest_store.initialize()
         await dest_store.close()
 
         async def _op(db: aiosqlite.Connection) -> None:
+            from ether.common.secure_memory import sanitize_text_secrets
+            from ether.graph.crypto import CryptoEngine
+
+            await db.create_function("ether_export_json", 1, CryptoEngine.redact_export_json)
+            await db.create_function("ether_export_text", 1, sanitize_text_secrets)
+            params = {"session_id": session_id, "redact": redact_credentials}
             await db.execute("ATTACH DATABASE ? AS dest", (dest_db_path,))
             try:
                 await db.execute("BEGIN IMMEDIATE")
@@ -1394,34 +1422,39 @@ class GraphStore:
                 await db.execute(
                     """
                     INSERT OR IGNORE INTO dest.workspaces (id, name, status, created_at)
-                    SELECT w.id, w.name, w.status, w.created_at
+                    SELECT w.id, CASE WHEN :redact THEN ether_export_text(w.name) ELSE w.name END,
+                           w.status, w.created_at
                     FROM workspaces w
                     JOIN sessions s ON s.workspace_id = w.id
-                    WHERE s.id = ?
+                    WHERE s.id = :session_id
                 """,
-                    (session_id,),
+                    params,
                 )
 
                 # 2. Copy session row
                 await db.execute(
                     """
                     INSERT OR IGNORE INTO dest.sessions (id, workspace_id, name, status, created_at)
-                    SELECT id, workspace_id, name, status, created_at
+                    SELECT id, workspace_id, CASE WHEN :redact THEN ether_export_text(name) ELSE name END,
+                           status, created_at
                     FROM sessions
-                    WHERE id = ?
+                    WHERE id = :session_id
                 """,
-                    (session_id,),
+                    params,
                 )
 
                 # 3. Copy nodes
                 await db.execute(
                     """
                     INSERT OR IGNORE INTO dest.nodes (session_id, id, schema_type, pik_json, data_json, status, action_id, created_at, updated_at)
-                    SELECT session_id, id, schema_type, pik_json, data_json, status, action_id, created_at, updated_at
+                    SELECT session_id, id, schema_type,
+                           CASE WHEN :redact THEN ether_export_json(pik_json) ELSE pik_json END,
+                           CASE WHEN :redact THEN ether_export_json(data_json) ELSE data_json END,
+                           status, action_id, created_at, updated_at
                     FROM nodes
-                    WHERE session_id = ?
+                    WHERE session_id = :session_id
                 """,
-                    (session_id,),
+                    params,
                 )
 
                 # 4. Copy edges
@@ -1430,53 +1463,41 @@ class GraphStore:
                     INSERT OR IGNORE INTO dest.edges (session_id, source_id, target_id, relation_type, action_id, created_at, updated_at)
                     SELECT session_id, source_id, target_id, relation_type, action_id, created_at, updated_at
                     FROM edges
-                    WHERE session_id = ?
+                    WHERE session_id = :session_id
                 """,
-                    (session_id,),
+                    params,
                 )
 
                 # 5. Copy event_log
                 await db.execute(
                     """
                     INSERT OR IGNORE INTO dest.event_log (id, session_id, timestamp, action_payload, result_payload, human_readable, schema_type, finding_json, closed)
-                    SELECT id, session_id, timestamp, action_payload, result_payload, human_readable, schema_type, finding_json, closed
+                    SELECT id, session_id, timestamp,
+                           CASE WHEN :redact THEN ether_export_json(action_payload) ELSE action_payload END,
+                           CASE WHEN :redact THEN ether_export_json(result_payload) ELSE result_payload END,
+                           CASE WHEN :redact AND human_readable != '' THEN '[REDACTED]' ELSE human_readable END,
+                           schema_type,
+                           CASE WHEN :redact THEN ether_export_json(finding_json) ELSE finding_json END,
+                           closed
                     FROM event_log
-                    WHERE session_id = ?
+                    WHERE session_id = :session_id
                 """,
-                    (session_id,),
+                    params,
                 )
 
                 # 6. Copy notes
                 await db.execute(
                     """
                     INSERT OR IGNORE INTO dest.notes (scope_type, scope_id, content, updated_at)
-                    SELECT scope_type, scope_id, content, updated_at
+                    SELECT scope_type, scope_id,
+                           CASE WHEN :redact AND content != '' THEN '[REDACTED]' ELSE content END,
+                           updated_at
                     FROM notes
-                    WHERE (scope_type = 'session' AND scope_id = ?)
-                       OR (scope_type = 'learning' AND scope_id = ?)
+                    WHERE (scope_type = 'session' AND scope_id = :session_id)
+                       OR (scope_type = 'learning' AND scope_id = :session_id)
                 """,
-                    (session_id, session_id),
+                    params,
                 )
-
-                if redact_credentials:
-                    from ether.graph.crypto import CryptoEngine
-
-                    cursor_export = await db.execute(
-                        "SELECT id, data_json FROM dest.nodes WHERE session_id = ?",
-                        (session_id,),
-                    )
-                    for row_id, raw_json in await cursor_export.fetchall():
-                        try:
-                            parsed = json.loads(raw_json)
-                        except Exception:
-                            continue
-                        if isinstance(parsed, dict):
-                            redacted = CryptoEngine.redact_finding_data(parsed)
-                            if redacted != parsed:
-                                await db.execute(
-                                    "UPDATE dest.nodes SET data_json = ? WHERE session_id = ? AND id = ?",
-                                    (json.dumps(redacted), session_id, row_id),
-                                )
 
                 await db.commit()
                 if os.path.exists(dest_db_path):

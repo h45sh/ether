@@ -173,3 +173,67 @@ def test_cli_report_status_ps_accept_dash_s_and_reject_conflicts(tmp_path: Path)
         [*base, "report", sid, "-s", "other-id"], capture_output=True, text=True, check=False
     )
     assert r_conflict.returncode != 0
+
+
+@pytest.mark.asyncio
+async def test_seal_resumes_after_interrupted_phase_transition(tmp_path, monkeypatch):
+    from ether.common import session_sealer
+    from ether.graph.crypto import CryptoEngine
+
+    signing_key = Ed25519PrivateKey.generate()
+    private = signing_key.private_bytes_raw()
+    public = signing_key.public_key().public_bytes_raw()
+
+    first_key = b"a" * 32
+    second_key = b"b" * 32
+    crypto = CryptoEngine(first_key)
+    old_key_id = crypto.key_id
+    crypto.rotate_key(second_key)
+    settings = EtherSettings.load(data_dir=str(tmp_path))
+    db_path = str(tmp_path / "g.db")
+    original_write = session_sealer._write_json_atomic
+
+    def interrupt_between_phases(path, payload):
+        if payload["state"] == "COMPRESSING":
+            raise RuntimeError("interrupted before compression")
+        original_write(path, payload)
+
+    store = GraphStore(db_path, settings=settings, crypto_engine=crypto)
+    await store.initialize()
+    try:
+        _, session_id = await store.get_or_create_default_session()
+        with monkeypatch.context() as patch:
+            patch.setattr(session_sealer, "_write_json_atomic", interrupt_between_phases)
+            with pytest.raises(RuntimeError, match="interrupted"):
+                await store.close_session(session_id, private_key=private)
+        assert not await store.is_session_closed(session_id)
+        sealer = session_sealer.SessionSealer(data_dir=tmp_path)
+        assert sealer.get_seal_state(session_id) == session_sealer.SealState.SEALING
+    finally:
+        await store.close()
+
+    reopened_crypto = CryptoEngine(second_key, previous_keys=[first_key])
+    assert reopened_crypto.rotation_metadata() == crypto.rotation_metadata()
+    store = GraphStore(db_path, settings=settings, crypto_engine=reopened_crypto)
+    await store.initialize()
+    try:
+        await store.close_session(session_id, private_key=private)
+        assert await store.is_session_closed(session_id)
+        assert (await store.verify_session_seal(session_id, public, require_trusted_key=True))[0]
+        assert not (await store.verify_session_seal(session_id, require_trusted_key=True))[0]
+
+        receipt = (
+            ForensicLogManager.get_session_dir(session_id, str(tmp_path)) / "seal_receipt.json"
+        )
+        payload = json.loads(receipt.read_text())
+        assert payload["key_rotation"] == {
+            "active_key_id": crypto.key_id,
+            "previous_key_ids": [old_key_id],
+        }
+        payload["key_rotation"]["previous_key_ids"] = []
+        receipt.write_text(json.dumps(payload))
+        assert not (await store.verify_session_seal(session_id, public, require_trusted_key=True))[
+            0
+        ]
+    finally:
+        await store.close()

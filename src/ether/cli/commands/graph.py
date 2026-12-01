@@ -8,6 +8,7 @@ from typing import Any
 from ether.cli.context import EXIT_RUNTIME_ERROR, EXIT_SUCCESS, CliContext
 from ether.cli.formatters import print_error, print_json, print_table
 from ether.common.crypto import decrypt_bytes, encrypt_bytes
+from ether.graph.crypto import CryptoEngine
 from ether.schemas.base import BaseFinding
 
 _CREDENTIAL_SECRET_KEYS = frozenset(
@@ -134,8 +135,8 @@ async def handle_graph_export(args: Any, context: CliContext) -> int:
             {
                 "id": n["id"],
                 "schema_type": n["schema_type"],
-                "pik": json.loads(n["pik_json"]) if "pik_json" in n else {},
-                "data": json.loads(n["data_json"]) if "data_json" in n else {},
+                "pik": CryptoEngine.redact_finding_data(json.loads(n.get("pik_json", "{}"))),
+                "data": CryptoEngine.redact_finding_data(json.loads(n.get("data_json", "{}"))),
                 "status": n.get("status", "confirmed"),
             }
             for n in nodes

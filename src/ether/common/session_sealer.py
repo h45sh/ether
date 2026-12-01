@@ -6,6 +6,8 @@ import base64
 import hashlib
 import json
 import os
+import re
+import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -47,6 +49,7 @@ class SealReceipt:
     compressed_logs: List[str]
     signature_b64: str
     public_key_b64: str
+    key_rotation: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -62,29 +65,37 @@ def _canonical_receipt_payload(
     manifest_sha256: str,
     chain_head_sha256: str,
     record_count: int,
+    key_rotation: Optional[Dict[str, Any]] = None,
 ) -> bytes:
-    payload = {
+    payload: Dict[str, Any] = {
         "session_id": session_id,
         "sealed_at": sealed_at,
         "manifest_sha256": manifest_sha256,
         "chain_head_sha256": chain_head_sha256,
         "record_count": record_count,
     }
+    if key_rotation is not None:
+        payload["key_rotation"] = key_rotation
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 def _write_json_atomic(path: Path, payload: Dict[str, Any]) -> None:
     """Write JSON atomically with 0o600 permissions to prevent TOCTOU races."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp_path = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
-    raw = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
-    fd = os.open(str(tmp_path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        os.write(fd, raw)
-        os.fsync(fd)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(payload, file, indent=2, sort_keys=True)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp_name, path)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     finally:
-        os.close(fd)
-    os.replace(tmp_path, path)
+        Path(temp_name).unlink(missing_ok=True)
 
 
 def _resolve_external_private_key(key_spec: Optional[str]) -> Optional[bytes]:
@@ -206,6 +217,8 @@ class SessionSealer:
         self,
         session_id: str,
         private_key: Optional[bytes] = None,
+        *,
+        key_rotation: Optional[Dict[str, Any]] = None,
     ) -> SealReceipt:
         """Atomically seal a session via two-phase commit and sign its audit manifest."""
         is_memory = bool(
@@ -232,9 +245,8 @@ class SessionSealer:
                     "updated_at": now_iso,
                 },
             )
-            compressed_paths = ForensicLogManager.compress_session_logs(
-                session_id, data_dir=data_dir_str
-            )
+            ForensicLogManager.compress_session_logs(session_id, data_dir=data_dir_str)
+            compressed_paths = sorted(self._session_dir(session_id).glob("*.log.gz"))
 
             # Compute audit manifest hash and chain head
             manifest_path = ForensicLogManager.get_manifest_path(session_id, data_dir=data_dir_str)
@@ -272,6 +284,7 @@ class SessionSealer:
             manifest_sha256=manifest_sha256,
             chain_head_sha256=chain_head,
             record_count=record_count,
+            key_rotation=key_rotation,
         )
         signature = priv_key.sign(payload)
 
@@ -285,6 +298,7 @@ class SessionSealer:
             compressed_logs=[Path(p).name for p in compressed_paths],
             signature_b64=base64.b64encode(signature).decode("ascii"),
             public_key_b64=base64.b64encode(pub_bytes).decode("ascii"),
+            key_rotation=key_rotation,
         )
 
         # Persist SQLite CLOSED status via WriteQueue if store is attached
@@ -329,6 +343,21 @@ class SessionSealer:
                 f"got ({receipt.session_id}, {receipt.state})."
             )
 
+        if receipt.key_rotation is not None:
+            metadata = receipt.key_rotation
+            active = metadata.get("active_key_id") if isinstance(metadata, dict) else None
+            previous = metadata.get("previous_key_ids") if isinstance(metadata, dict) else None
+            if (
+                not isinstance(active, str)
+                or not isinstance(previous, list)
+                or any(
+                    not isinstance(k, str) or not re.fullmatch(r"[0-9a-f]{12}", k)
+                    for k in [active, *previous]
+                )
+                or previous != sorted(set(previous) - {active})
+            ):
+                return False, "Invalid key-rotation metadata in seal receipt."
+
         # Verify underlying hash chain and compressed logs
         chain_ok, chain_msg = ForensicLogManager.verify_session_audit(
             session_id, data_dir=data_dir_str
@@ -351,6 +380,8 @@ class SessionSealer:
                 if public_key is not None
                 else base64.b64decode(receipt.public_key_b64.encode("ascii"))
             )
+            if pub_raw != base64.b64decode(receipt.public_key_b64, validate=True):
+                return False, "Seal receipt signing key does not match the trusted public key."
             pub_obj = Ed25519PublicKey.from_public_bytes(pub_raw)
             sig_raw = base64.b64decode(receipt.signature_b64.encode("ascii"))
             payload = _canonical_receipt_payload(
@@ -359,6 +390,7 @@ class SessionSealer:
                 manifest_sha256=receipt.manifest_sha256,
                 chain_head_sha256=receipt.chain_head_sha256,
                 record_count=receipt.record_count,
+                key_rotation=receipt.key_rotation,
             )
             pub_obj.verify(sig_raw, payload)
         except InvalidSignature:

@@ -11,6 +11,8 @@ from ether import paths
 from ether.cli.commands.graph import _mask_credential_node
 from ether.cli.context import EXIT_RUNTIME_ERROR, EXIT_SUCCESS, EXIT_USAGE_ERROR, CliContext
 from ether.cli.formatters import print_error, print_json, print_table
+from ether.common.secure_memory import sanitize_text_secrets
+from ether.graph.crypto import CryptoEngine
 
 
 def _resolve_session_arg(args: Any) -> tuple[bool, Optional[str]]:
@@ -161,9 +163,20 @@ async def handle_report(args: Any, context: CliContext) -> int:
         edges = await store.get_all_edges(session_id)
 
     masked_nodes = [_mask_credential_node(n, unmask=unmask) for n in nodes]
+    session_name = sess.get("name", "")
+    if not unmask:
+        session_name = sanitize_text_secrets(session_name)
+        for node in masked_nodes:
+            for attribute in ("pik", "data"):
+                serialized = f"{attribute}_json"
+                value = node.get(attribute)
+                if isinstance(value, dict):
+                    node[attribute] = CryptoEngine.redact_finding_data(value)
+                if serialized in node:
+                    node[serialized] = json.dumps(node.get(attribute, {}))
     payload: Dict[str, Any] = {
         "session_id": session_id,
-        "session_name": sess.get("name", ""),
+        "session_name": session_name,
         "status": "closed" if sess.get("closed") else "active",
         "total_nodes": len(masked_nodes),
         "total_edges": len(edges),
@@ -178,7 +191,7 @@ async def handle_report(args: Any, context: CliContext) -> int:
         for n in masked_nodes:
             by_type.setdefault(n.get("schema_type", "unknown"), []).append(n)
         lines: List[str] = [
-            f"# Ether Engagement Report — {sess.get('name', session_id)}",
+            f"# Ether Engagement Report — {session_name or session_id}",
             "",
             f"- **Session ID:** `{session_id}`",
             f"- **Status:** `{payload['status']}`",

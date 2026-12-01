@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.util
+import json
 import os
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
 from ether import paths
 from ether.common.crypto import derive_key_argon2id
+from ether.common.secure_memory import DEFAULT_SENSITIVE_KEYS, sanitize_text_secrets
 from ether.common.secure_memory import wipe_buffer as zeroize_bytes
 
 ENC_PREFIX = "enc:chacha20v1:"
@@ -83,15 +85,32 @@ class CryptoEngine:
             raise ValueError("CryptoEngine requires a 32-byte encryption key.")
         self._key_buf = bytearray(key)
         self._aead = ChaCha20Poly1305(bytes(self._key_buf))
-        self._key_id = hashlib.pbkdf2_hmac(
-            "sha256", bytes(self._key_buf), b"ether-key-id-v1", 100_000
-        ).hex()[:12]
+        self._key_id = self._derive_key_id(key)
+        self._legacy_key_id = hashlib.sha256(key).hexdigest()[:12]
         self._previous_aeads: Dict[str, ChaCha20Poly1305] = {}
-        for prev in previous_keys or ():
-            if len(prev) != 32:
+        self._previous_key_ids: set[str] = set()
+        for previous in previous_keys or ():
+            if len(previous) != 32:
                 raise ValueError("CryptoEngine previous_keys entries must be 32 bytes.")
-            prev_id = hashlib.pbkdf2_hmac("sha256", prev, b"ether-key-id-v1", 100_000).hex()[:12]
-            self._previous_aeads[prev_id] = ChaCha20Poly1305(prev)
+            self._remember_key(previous, ChaCha20Poly1305(previous))
+
+    @staticmethod
+    def _derive_key_id(key: bytes) -> str:
+        return hashlib.pbkdf2_hmac("sha256", key, b"ether-key-id-v1", 100_000).hex()[:12]
+
+    def _remember_key(self, key: bytes, aead: ChaCha20Poly1305) -> None:
+        key_id = self._derive_key_id(key)
+        self._previous_key_ids.add(key_id)
+        self._previous_aeads[key_id] = aead
+        # Earlier versions used a different ID after a live rotation.
+        self._previous_aeads[hashlib.sha256(key).hexdigest()[:12]] = aead
+
+    def rotation_metadata(self) -> Dict[str, Any]:
+        """Return public identifiers suitable for a signed session seal."""
+        return {
+            "active_key_id": self._key_id,
+            "previous_key_ids": sorted(self._previous_key_ids - {self._key_id}),
+        }
 
     @property
     def key_id(self) -> str:
@@ -168,7 +187,9 @@ class CryptoEngine:
         aead = self._aead
         if ":" in body:
             kid, b64_payload = body.split(":", 1)
-            if kid != self._key_id and kid in self._previous_aeads:
+            if kid not in (self._key_id, self._legacy_key_id):
+                if kid not in self._previous_aeads:
+                    raise ValueError("Encrypted field references an unknown key ID.")
                 aead = self._previous_aeads[kid]
         else:
             b64_payload = body
@@ -181,11 +202,12 @@ class CryptoEngine:
         """Rotate to a new 32-byte encryption key, retaining the previous key for decryption."""
         if len(new_key) != 32:
             raise ValueError("CryptoEngine requires a 32-byte encryption key.")
-        self._previous_aeads[self._key_id] = self._aead
+        self._remember_key(bytes(self._key_buf), self._aead)
         zeroize_bytes(self._key_buf)
         self._key_buf = bytearray(new_key)
         self._aead = ChaCha20Poly1305(bytes(self._key_buf))
-        self._key_id = hashlib.sha256(bytes(self._key_buf)).hexdigest()[:12]
+        self._key_id = self._derive_key_id(new_key)
+        self._legacy_key_id = hashlib.sha256(new_key).hexdigest()[:12]
 
     def reencrypt_field(self, value: str, aad: bytes = b"ether-field-v1") -> str:
         """Re-encrypt an encrypted field under the currently active key ID."""
@@ -198,12 +220,59 @@ class CryptoEngine:
 
     @staticmethod
     def redact_finding_data(data: Dict[str, Any]) -> Dict[str, Any]:
-        """Redact sensitive credential fields before exporting or sharing findings."""
-        out = dict(data)
-        for key in SENSITIVE_CREDENTIAL_FIELDS:
-            if key in out and out[key]:
-                out[key] = "[REDACTED]"
-        return out
+        """Recursively redact credential values and opaque logs from exported data."""
+        protected_fields = {
+            *SENSITIVE_CREDENTIAL_FIELDS,
+            *DEFAULT_SENSITIVE_KEYS,
+            "authorization",
+            "cookie",
+            "set_cookie",
+            "access_token",
+            "refresh_token",
+            "credential",
+            "credentials",
+            "passphrase",
+            "hash",
+            "ntlm_hash",
+            "raw_data",
+            "output",
+            "stdout",
+            "stderr",
+            "error",
+            "flags",
+            "command",
+        }
+
+        def redact(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {
+                    key: "[REDACTED]"
+                    if item and key.lower().replace("-", "_") in protected_fields
+                    else redact(item)
+                    for key, item in value.items()
+                }
+            if isinstance(value, list):
+                return [redact(item) for item in value]
+            if isinstance(value, str):
+                if value.startswith(ENC_PREFIX):
+                    return "[REDACTED]"
+                return sanitize_text_secrets(value)
+            return value
+
+        return dict(redact(data))
+
+    @staticmethod
+    def redact_export_json(raw_json: Optional[str]) -> Optional[str]:
+        """Redact a serialized export document before writing it to the destination."""
+        if raw_json is None:
+            return None
+        try:
+            parsed = json.loads(raw_json)
+        except (ValueError, TypeError):
+            return "{}"
+        if not isinstance(parsed, dict):
+            return "{}"
+        return json.dumps(CryptoEngine.redact_finding_data(parsed))
 
     def encrypt_finding_data(self, schema_type: str, data: Dict[str, Any]) -> Dict[str, Any]:
         """Encrypt sensitive credential/raw fields before SQLite persistence."""

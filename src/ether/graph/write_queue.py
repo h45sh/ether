@@ -247,78 +247,42 @@ class WriteQueue:
                 res = await func(db, s_id, combined, a_id)
                 all_nids, _u_nids, parent_nodes, assoc_nodes = res
 
-                if len(all_nids) == len(combined):
-                    offset = 0
-                    for f_list, fut, is_upsert in items:
-                        count = len(f_list)
-                        caller_nids = list(all_nids[offset : offset + count])
-                        offset += count
-                        if fut.cancelled() or fut.done():
-                            continue
-                        caller_unique: List[str] = []
-                        seen_caller: set[str] = set()
-                        caller_pik_map: Dict[str, str] = {}
-                        for f_obj, nid in zip(f_list, caller_nids, strict=True):
-                            caller_pik_map[_pik_lookup_key(f_obj)] = nid
-                            if nid not in seen_caller:
-                                seen_caller.add(nid)
-                                caller_unique.append(nid)
+                if len(all_nids) != len(combined) or not all(all_nids):
+                    raise ValueError(
+                        "Finding upsert did not return a node ID at every batch offset."
+                    )
+                offset = 0
+                for f_list, fut, is_upsert in items:
+                    count = len(f_list)
+                    caller_nids = list(all_nids[offset : offset + count])
+                    offset += count
+                    if fut.cancelled() or fut.done():
+                        continue
+                    caller_unique: List[str] = []
+                    seen_caller: set[str] = set()
+                    caller_pik_map: Dict[str, str] = {}
+                    for f_obj, nid in zip(f_list, caller_nids, strict=True):
+                        caller_pik_map[_pik_lookup_key(f_obj)] = nid
+                        if nid not in seen_caller:
+                            seen_caller.add(nid)
+                            caller_unique.append(nid)
 
-                        if is_upsert:
-                            caller_res: Any = UpsertResult(
-                                node_ids=caller_nids,
-                                unique_node_ids=caller_unique,
-                                parent_nodes=parent_nodes,
-                                assoc_nodes=assoc_nodes,
-                                pik_to_node_id=caller_pik_map,
-                            )
-                        else:
-                            caller_res = (
-                                caller_nids,
-                                caller_unique,
-                                parent_nodes,
-                                assoc_nodes,
-                            )
-                        results.append((fut, caller_res))
-                else:
-                    # Fallback if upsert_fn returned deduplicated IDs rather than 1:1 per input
-                    pik_to_nid: Dict[str, str] = {}
-                    for finding_obj, nid in zip(combined, all_nids, strict=False):
-                        pik_to_nid[_pik_lookup_key(finding_obj)] = nid
-
-                    for f_list, fut, is_upsert in items:
-                        if fut.cancelled() or fut.done():
-                            continue
-                        caller_nids = []
-                        caller_unique = []
-                        seen_caller = set()
-                        caller_pik_map = {}
-                        for f_obj in f_list:
-                            key = _pik_lookup_key(f_obj)
-                            nid = pik_to_nid.get(key, "")
-                            if nid:
-                                caller_nids.append(nid)
-                                caller_pik_map[key] = nid
-                                if nid not in seen_caller:
-                                    seen_caller.add(nid)
-                                    caller_unique.append(nid)
-
-                        if is_upsert:
-                            caller_res = UpsertResult(
-                                node_ids=caller_nids,
-                                unique_node_ids=caller_unique,
-                                parent_nodes=parent_nodes,
-                                assoc_nodes=assoc_nodes,
-                                pik_to_node_id=caller_pik_map,
-                            )
-                        else:
-                            caller_res = (
-                                caller_nids,
-                                caller_unique,
-                                parent_nodes,
-                                assoc_nodes,
-                            )
-                        results.append((fut, caller_res))
+                    if is_upsert:
+                        caller_res: Any = UpsertResult(
+                            node_ids=caller_nids,
+                            unique_node_ids=caller_unique,
+                            parent_nodes=parent_nodes,
+                            assoc_nodes=assoc_nodes,
+                            pik_to_node_id=caller_pik_map,
+                        )
+                    else:
+                        caller_res = (
+                            caller_nids,
+                            caller_unique,
+                            parent_nodes,
+                            assoc_nodes,
+                        )
+                    results.append((fut, caller_res))
         for func, args, kwargs, fut, _is_upsert, _tx in others:
             if not fut.cancelled():
                 res = await func(db, *args, **kwargs)

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from ether.graph.crypto import CryptoEngine
 from ether.graph.store import GraphStore
 from ether.schemas.vulnerability import AuditDrift
 
@@ -57,8 +58,8 @@ def _parse_node(node_row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": node_row["id"],
         "schema_type": node_row["schema_type"],
-        "pik": pik,
-        "data": data,
+        "pik": CryptoEngine.redact_finding_data(pik),
+        "data": CryptoEngine.redact_finding_data(data),
     }
 
 
@@ -123,7 +124,7 @@ async def audit_drift(
         record_findings: Whether to save generated AuditDrift findings into session graph.
     """
     baseline_data = load_baseline(baseline)
-    expected_nodes_list = baseline_data.get("nodes", [])
+    expected_nodes_list = [_parse_node(node) for node in baseline_data.get("nodes", [])]
 
     raw_observed = await store.get_all_nodes(session_id)
     observed_nodes_list = [

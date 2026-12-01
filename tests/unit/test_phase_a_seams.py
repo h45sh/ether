@@ -240,3 +240,34 @@ async def test_write_queue_rolls_back_entire_batch_after_mutation_failure():
                 assert await cursor.fetchall() == [("retry",)]
         finally:
             await asyncio.wait_for(writer.close(), timeout=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+async def test_write_queue_rejects_missing_upsert_offset(tmp_path):
+    import aiosqlite
+
+    from ether.graph.write_queue import WriteQueue
+
+    async with aiosqlite.connect(tmp_path / "batch.db") as db:
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def connection():
+            yield db
+
+        await db.execute("CREATE TABLE writes (value TEXT)")
+        writer = WriteQueue(connection)
+
+        async def incomplete_upsert(conn, session_id, findings, action_id):
+            await conn.execute("INSERT INTO writes VALUES (?)", (session_id,))
+            return ["only-one-id"], [], [], []
+
+        try:
+            host = NetworkHost.create(ip="192.0.2.1")
+            with pytest.raises(ValueError, match="batch offset"):
+                await writer.enqueue_upsert("session", [host, host], upsert_fn=incomplete_upsert)
+            async with db.execute("SELECT value FROM writes") as cursor:
+                assert await cursor.fetchall() == []
+        finally:
+            await writer.close()
