@@ -17,6 +17,10 @@ GitHub Issues: each milestone has one top-level epic with an ordered task list.
 | M5 Interactive | [#28](https://github.com/h45sh/ether/issues/28) | Planned |
 | M6 Mesh | [#29](https://github.com/h45sh/ether/issues/29) | Unscheduled |
 
+Unscheduled work mined from the archived roadmap lives in the
+[backlog epic #64](https://github.com/h45sh/ether/issues/64). It is not ordered
+and has no milestone until it is scheduled.
+
 ---
 
 ## What Ether is
