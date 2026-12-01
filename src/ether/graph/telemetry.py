@@ -5,12 +5,14 @@ for autonomous agents, fulfilling Epoch 2 (Agent Telemetry Protocol).
 """
 
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from ether.common.algorithms import knapsack_01
+from ether.config import TelemetrySettings
 from ether.graph.analytics import GraphAnalyticsEngine
-from ether.graph.store import GraphStore
+from ether.graph.store import GraphStore, SessionSealedError
 from ether.schemas.base import BaseFinding
 
 
@@ -49,10 +51,13 @@ class GraphTelemetryCompiler:
         store: GraphStore,
         session_id: str,
         execution_session: Optional[Any] = None,
+        *,
+        settings: Optional[TelemetrySettings] = None,
     ) -> None:
         self.store = store
         self.session_id = session_id
         self.execution_session = execution_session
+        self._settings = settings
 
     @staticmethod
     def budget_findings(
@@ -115,14 +120,16 @@ class GraphTelemetryCompiler:
     async def compile_telemetry_snapshot(
         self,
         selected_entity_id: Optional[str] = None,
-        max_tokens: int = 4000,
+        max_tokens: Optional[int] = None,
         variable_resolver: Optional[Callable[[Optional[Dict[str, Any]]], Dict[str, Any]]] = None,
         objective: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Compile a point-in-time state snapshot of the active investigation session."""
+        """Compile a point-in-time snapshot, using the configured budget if omitted."""
         session_data = await self.store.get_session(self.session_id)
         if not session_data:
             raise ValueError(f"Session '{self.session_id}' not found.")
+
+        all_nodes, raw_edges = await self.store.get_graph(self.session_id, include_stale=True)
 
         # 1. Resolve selected entity
         selected_entity: Optional[BaseFinding] = None
@@ -130,7 +137,7 @@ class GraphTelemetryCompiler:
         resolver = variable_resolver or self.resolve_entity_variables
 
         if selected_entity_id:
-            node_data = await self.store.get_node(self.session_id, selected_entity_id)
+            node_data = next((node for node in all_nodes if node["id"] == selected_entity_id), None)
             if node_data:
                 pik = json.loads(node_data["pik_json"])
                 selected_entity = BaseFinding(
@@ -142,8 +149,7 @@ class GraphTelemetryCompiler:
                 resolved_vars = resolver(pik)
 
         # 2. Ingest all session findings and apply knapsack budgeting
-        raw_nodes = await self.store.get_all_nodes(self.session_id)
-        raw_edges = await self.store.get_all_edges(self.session_id)
+        raw_nodes = [node for node in all_nodes if node.get("status") not in (None, "stale")]
         findings: List[BaseFinding] = []
         for n in raw_nodes:
             try:
@@ -158,8 +164,11 @@ class GraphTelemetryCompiler:
             except Exception:
                 continue
 
+        if max_tokens is None:
+            max_tokens = (self._settings or TelemetrySettings()).default_token_budget
         budgeted = self.budget_findings(findings, max_tokens=max_tokens)
-        stats = await self.store.get_stats(self.session_id)
+        stats = dict(Counter(node["schema_type"] for node in all_nodes))
+        stats["total"] = len(all_nodes)
 
         # 2.5 Offline Vector RAG Retrieval for Objective
         rag_findings = []
@@ -213,20 +222,29 @@ class GraphTelemetryCompiler:
 
         Can be queried by exact `action_id` (action-scoped diff) or `baseline_timestamp`.
         """
-        # 1. Reconcile state decay deterministically before computing delta
-        decay_info = await self.store.reconcile_state_decay(self.session_id)
-        status_counts = decay_info.get("status_breakdown") or decay_info.get("status_counts", {})
+        decay_info = None
+        if not await self.store.is_session_closed(self.session_id):
+            try:
+                decay_info = await self.store.reconcile_state_decay(self.session_id)
+            except SessionSealedError:
+                # The write guard rejected reconciliation after the session was sealed.
+                pass
+
+        nodes, edges = await self.store.get_graph(self.session_id, include_stale=True)
+        status_counts = Counter(n.get("status") or "confirmed" for n in nodes)
+        node_map = {n["id"]: n for n in nodes}
+        reconciled_transitions = decay_info.get("transitions", []) if decay_info is not None else []
+        # A finding can be re-observed between reconciliation and the graph read.
+        transitions = [
+            t for t in reconciled_transitions if node_map.get(t["id"], {}).get("status") == t["to"]
+        ]
+
         status_breakdown = {
             "confirmed": status_counts.get("confirmed", 0),
             "flapping": status_counts.get("flapping", 0),
             "stale": status_counts.get("stale", 0),
         }
-        transitions = decay_info.get("transitions", [])
         transition_map = {t["id"]: t for t in transitions}
-
-        nodes = await self.store.get_all_nodes(self.session_id, include_stale=True)
-        edges = await self.store.get_all_edges(self.session_id)
-        node_map = {n["id"]: n for n in nodes}
 
         added_nodes = []
         updated_nodes = []
@@ -298,7 +316,7 @@ class GraphTelemetryCompiler:
         seen_ids = {n["id"] for n in added_nodes} | {n["id"] for n in updated_nodes}
         for t in transitions:
             nid = t["id"]
-            if nid not in seen_ids and nid in node_map:
+            if nid not in seen_ids:
                 n = node_map[nid]
                 updated_nodes.append(
                     {

@@ -5,33 +5,19 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from ether import paths
 from ether.cli.commands.graph import _mask_credential_node
-from ether.cli.context import EXIT_RUNTIME_ERROR, EXIT_SUCCESS, EXIT_USAGE_ERROR, CliContext
+from ether.cli.context import EXIT_RUNTIME_ERROR, EXIT_SUCCESS, CliContext
 from ether.cli.formatters import print_error, print_json, print_table
 from ether.common.secure_memory import sanitize_text_secrets
 from ether.graph.crypto import CryptoEngine
 
 
-def _resolve_session_arg(args: Any) -> tuple[bool, Optional[str]]:
-    """Unify positional `session_id` and `-s`/`--session-id` across operational commands."""
-    pos = getattr(args, "session_id", None)
-    opt = getattr(args, "session_id_opt", None)
-    if pos and opt and pos != opt:
-        print_error(f"Conflicting session IDs provided: '{pos}' vs '{opt}'.")
-        return False, None
-    return True, opt or pos
-
-
 async def handle_status(args: Any, context: CliContext) -> int:
     """Display one-glance operational status for the active or specified session."""
-    ok, session_id_arg = _resolve_session_arg(args)
-    if not ok:
-        return EXIT_USAGE_ERROR
-    async with context.open_store() as store:
-        session_id = await context.resolve_session_id(store, session_id_arg)
+    async with context.open_session(args) as (store, session_id):
         sess = await store.get_session(session_id) or {}
         nodes = await store.get_all_nodes(session_id)
         edges = await store.get_all_edges(session_id)
@@ -87,13 +73,9 @@ async def handle_status(args: Any, context: CliContext) -> int:
 
 async def handle_ps(args: Any, context: CliContext) -> int:
     """List running and recent actions in the active or specified session."""
-    ok, session_id_arg = _resolve_session_arg(args)
-    if not ok:
-        return EXIT_USAGE_ERROR
     limit = int(getattr(args, "limit", 25))
 
-    async with context.open_store() as store:
-        session_id = await context.resolve_session_id(store, session_id_arg)
+    async with context.open_session(args) as (store, session_id):
         events = await store.timeline.query_timeline(session_id, limit=limit)
 
     if context.is_json:
@@ -131,13 +113,11 @@ async def handle_ps(args: Any, context: CliContext) -> int:
 async def handle_kill(args: Any, context: CliContext) -> int:
     """Mark a running or orphaned action as aborted/closed."""
     action_id = getattr(args, "action_id", None)
-    session_id_arg = getattr(args, "session_id", None)
     if not action_id:
         print_error("action_id is required. Usage: ether kill <action_id>")
         return EXIT_RUNTIME_ERROR
 
-    async with context.open_store() as store:
-        session_id = await context.resolve_session_id(store, session_id_arg)
+    async with context.open_session(args) as (store, session_id):
         await store.timeline.mark_event_closed(action_id, session_id=session_id)
 
     if context.is_json:
@@ -149,18 +129,13 @@ async def handle_kill(args: Any, context: CliContext) -> int:
 
 async def handle_report(args: Any, context: CliContext) -> int:
     """Compile a Markdown or JSON engagement report from the session graph."""
-    ok, session_id_arg = _resolve_session_arg(args)
-    if not ok:
-        return EXIT_USAGE_ERROR
     fmt = str(getattr(args, "format", "md")).lower()
     out_path = getattr(args, "output", None)
     unmask = bool(getattr(args, "unmask", False))
 
-    async with context.open_store() as store:
-        session_id = await context.resolve_session_id(store, session_id_arg)
+    async with context.open_session(args) as (store, session_id):
         sess = await store.get_session(session_id) or {}
-        nodes = await store.get_all_nodes(session_id)
-        edges = await store.get_all_edges(session_id)
+        nodes, edges = await store.get_graph(session_id)
 
     masked_nodes = [_mask_credential_node(n, unmask=unmask) for n in nodes]
     session_name = sess.get("name", "")

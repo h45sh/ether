@@ -1,13 +1,131 @@
 """Unit tests for Ether headless CLI router and subcommands."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
+import aiosqlite
 import pytest
 
 from ether.cli.context import EXIT_RUNTIME_ERROR, EXIT_SUCCESS
 from ether.cli.router import main
 from ether.graph.store import GraphStore
-from ether.schemas.network import NetworkHost
+from ether.schemas.credential import CredentialFound
+from ether.schemas.network import NetworkHost, NetworkService
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+@pytest.mark.parametrize("command", [("graph", "tree"), ("report",)])
+async def test_cli_graph_views_use_one_committed_view(tmp_path, monkeypatch, capsys, command):
+    db_path = str(tmp_path / "graph.db")
+    store = GraphStore(db_path)
+    await store.initialize()
+    try:
+        _, session_id = await store.get_or_create_default_session()
+        host_id = await store.upsert_finding(session_id, NetworkHost.create(ip="192.0.2.1"))
+    finally:
+        await store.close()
+
+    committed = False
+    fetchall = aiosqlite.Cursor.fetchall
+
+    async def commit_service_after_node_read(cursor):
+        nonlocal committed
+        rows = await fetchall(cursor)
+        if not committed and rows and "schema_type" in rows[0].keys():
+            committed = True
+            writer = GraphStore(db_path)
+            await writer.initialize()
+            try:
+                await writer.upsert_finding(
+                    session_id, NetworkService.create(host_ip="192.0.2.1", port=443)
+                )
+            finally:
+                await writer.close()
+        return rows
+
+    argv = [*command, session_id, "--data-dir", str(tmp_path), "--db", db_path, "--json"]
+    with monkeypatch.context() as patch:
+        patch.setattr(aiosqlite.Cursor, "fetchall", commit_service_after_node_read)
+        assert main(argv) == EXIT_SUCCESS
+    during = json.loads(capsys.readouterr().out)
+    assert committed
+    assert [node["id"] for node in during["nodes"]] == [host_id]
+    assert during["total_nodes"] == 1
+    assert during["edges"] == []
+    assert during["total_edges"] == 0
+
+    assert main(argv) == EXIT_SUCCESS
+    after = json.loads(capsys.readouterr().out)
+    assert after["total_nodes"] == 2
+    assert after["total_edges"] == 1
+    assert after["edges"][0]["source_id"] == host_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+async def test_cli_graph_views_preserve_filters_masking_and_formats(tmp_path, capsys):
+    db_path = str(tmp_path / "graph.db")
+    secret = "example-password"
+    store = GraphStore(db_path)
+    await store.initialize()
+    try:
+        workspace_id, _ = await store.get_or_create_default_session()
+        session_id = await store.create_session(workspace_id, "Selected graph")
+        await store.upsert_finding(session_id, NetworkHost.create(ip="192.0.2.1"))
+        service = NetworkService.create(host_ip="192.0.2.1", port=443)
+        service.ttl_seconds = 60
+        stale_id = await store.upsert_finding(session_id, service)
+        credential_id = await store.upsert_finding(
+            session_id,
+            CredentialFound.create(context="example", username="alice", password=secret),
+        )
+        await store.reconcile_state_decay(session_id, now=datetime.now(UTC) + timedelta(minutes=5))
+    finally:
+        await store.close()
+
+    selection = [session_id, "--data-dir", str(tmp_path), "--db", db_path]
+    for command in (["graph", "tree"], ["report"]):
+        argv = [*command, *selection]
+        assert main([*argv, "--json"]) == EXIT_SUCCESS
+        masked = capsys.readouterr().out
+        assert secret not in masked
+        payload = json.loads(masked)
+        assert payload["session_id"] == session_id
+        assert payload["total_nodes"] == 2
+        assert payload["total_edges"] == 1
+        assert payload["edges"][0]["target_id"] == stale_id
+        assert stale_id not in {node["id"] for node in payload["nodes"]}
+        credential = next(node for node in payload["nodes"] if node["id"] == credential_id)
+        assert credential["data"]["password"] == "********"
+
+        assert main([*argv, "--json", "--unmask"]) == EXIT_SUCCESS
+        unmasked = json.loads(capsys.readouterr().out)
+        credential = next(node for node in unmasked["nodes"] if node["id"] == credential_id)
+        assert credential["data"]["password"] == secret
+
+    assert main(["graph", "tree", *selection, "--include-stale", "--json"]) == EXIT_SUCCESS
+    tree = json.loads(capsys.readouterr().out)
+    assert tree["total_nodes"] == 3
+    assert tree["total_edges"] == 1
+    assert stale_id in {node["id"] for node in tree["nodes"]}
+
+    assert main(["graph", "tree", *selection, "--include-stale"]) == EXIT_SUCCESS
+    tree_text = capsys.readouterr().out
+    assert f"Session {session_id} (3 nodes, 1 edges)" in tree_text
+    assert "└── [related] network.service" in tree_text
+
+    assert main(["report", *selection, "--format", "json"]) == EXIT_SUCCESS
+    report = json.loads(capsys.readouterr().out)
+    assert report["session_name"] == "Selected graph"
+    assert report["status"] == "active"
+
+    assert main(["report", *selection]) == EXIT_SUCCESS
+    report_md = capsys.readouterr().out
+    assert report_md.startswith("# Ether Engagement Report — Selected graph\n")
+    assert "- **Status:** `active`" in report_md
+    assert "## credential.found (1)" in report_md
+    assert "network.service" not in report_md
 
 
 def test_cli_help(capsys):
@@ -465,8 +583,6 @@ async def test_cli_session_close_json_and_data_dir(tmp_path, capsys):
 @pytest.mark.asyncio
 async def test_cli_graph_list_nodes_credential_masking(tmp_path, capsys):
     """Verify 'ether graph list-nodes' masks credential.found secrets unless --unmask is passed."""
-    from ether.schemas.credential import CredentialFound
-
     db_file = str(tmp_path / "cred_mask.db")
     store = GraphStore(db_file)
     await store.initialize()

@@ -161,8 +161,7 @@ class Ether:
     ) -> Dict[str, Any]:
         """Return the full entity graph (nodes and edges) for the session."""
         sid = session_id or self.session_id or ""
-        nodes = await self.store.get_all_nodes(sid, include_stale=include_stale)
-        edges = await self.store.get_all_edges(sid)
+        nodes, edges = await self.store.get_graph(sid, include_stale=include_stale)
         return {
             "session_id": sid,
             "nodes": nodes,
@@ -188,13 +187,13 @@ class Ether:
     ) -> Dict[str, Any]:
         """Compile a token-budgeted telemetry snapshot of the session graph."""
         sid = session_id or self.session_id or ""
-        budget = (
-            token_budget
-            if token_budget is not None
-            else self.settings.telemetry.default_token_budget
+        compiler = GraphTelemetryCompiler(
+            self.store,
+            sid,
+            execution_session=self.exec_session,
+            settings=self.settings.telemetry,
         )
-        compiler = GraphTelemetryCompiler(self.store, sid, execution_session=self.exec_session)
-        return await compiler.compile_telemetry_snapshot(max_tokens=budget)
+        return await compiler.compile_telemetry_snapshot(max_tokens=token_budget)
 
     async def blast_radius(
         self,
