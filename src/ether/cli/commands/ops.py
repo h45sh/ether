@@ -146,7 +146,9 @@ async def handle_report(args: Any, context: CliContext) -> int:
                 serialized = f"{attribute}_json"
                 value = node.get(attribute)
                 if isinstance(value, dict):
-                    node[attribute] = CryptoEngine.redact_finding_data(value)
+                    node[attribute] = CryptoEngine.redact_finding_data(
+                        value, replacement="********"
+                    )
                 if serialized in node:
                     node[serialized] = json.dumps(node.get(attribute, {}))
     payload: Dict[str, Any] = {

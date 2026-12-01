@@ -219,7 +219,9 @@ class CryptoEngine:
         return f"{ENC_PREFIX}{self._key_id}:{base64.b64encode(nonce + ct).decode('ascii')}"
 
     @staticmethod
-    def redact_finding_data(data: Dict[str, Any]) -> Dict[str, Any]:
+    def redact_finding_data(
+        data: Dict[str, Any], *, replacement: str = "[REDACTED]"
+    ) -> Dict[str, Any]:
         """Recursively redact credential values and opaque logs from exported data."""
         protected_fields = {
             *SENSITIVE_CREDENTIAL_FIELDS,
@@ -246,7 +248,7 @@ class CryptoEngine:
         def redact(value: Any) -> Any:
             if isinstance(value, dict):
                 return {
-                    key: "[REDACTED]"
+                    key: replacement
                     if item and key.lower().replace("-", "_") in protected_fields
                     else redact(item)
                     for key, item in value.items()
@@ -255,7 +257,7 @@ class CryptoEngine:
                 return [redact(item) for item in value]
             if isinstance(value, str):
                 if value.startswith(ENC_PREFIX):
-                    return "[REDACTED]"
+                    return replacement
                 return sanitize_text_secrets(value)
             return value
 
