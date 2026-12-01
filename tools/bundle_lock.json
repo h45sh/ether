@@ -21,7 +21,7 @@
       "manifest_sha256": "77558a076258fbfd388f1c885c6f1b360fb8653edc8865e1f6a946dbb07d528a"
     },
     "dnspython": {
-      "adapter_sha256": "126fbf6da4a8dd894b90b47ffc863c7a2d80e033ac317b65db6f8e2489550e9f",
+      "adapter_sha256": "53d27c00d9d02edfaa75d258a69c750376bc61e6e48dd1f57b9d24f354fbaa83",
       "manifest_sha256": "eecf84d75e1cf5c814471d46f0973b5cedbebd58d3916a7386e2059d9a64819f"
     },
     "dnsrecon": {
@@ -41,7 +41,7 @@
       "manifest_sha256": "c050121c566f4123f3c2df2b19f5b13d62bd8c87881a4e026b58b596765b172f"
     },
     "gobuster": {
-      "adapter_sha256": "0d19c5283af959b38d464276921c369ff140a8d75be5918c000eb3c60ab5c6c6",
+      "adapter_sha256": "ea0bc9af53c39986a1f1e3c13704c9de02f8a007cf88e74c06da231c4ed82d5a",
       "manifest_sha256": "9ec4dd5ca7974c254af3ed910187b622d3507049df62e3dedc31ce96e9391951"
     },
     "http_probe": {

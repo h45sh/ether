@@ -7,7 +7,8 @@ from ether.common.context import ExecutionContext
 from ether.registry.adapter import ToolAdapter
 from ether.schemas.base import BaseFinding
 from ether.schemas.web import WebEndpoint
-from tools.ffuf.adapter import calibrate_fuzzer_baseline
+
+from ..ffuf.adapter import calibrate_fuzzer_baseline
 
 
 class GobusterAdapter(ToolAdapter):

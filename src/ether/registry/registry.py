@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ether.registry.adapter import ToolAdapter, is_binary_available
+from ether.registry.loader import _find_bundled_tools_root, validate_bundled_assets
 from ether.registry.manifest import Manifest
 
 
@@ -34,22 +35,8 @@ class ToolRegistry:
 
     def __init__(self, tools_dir: Optional[str] = None, settings: Optional[Any] = None):
         self._settings = settings
-        if tools_dir is None:
-            # 1. First check if project_root / "tools" exists (development/repo checkout)
-            project_root = Path(__file__).parent.parent.parent
-            candidate = project_root / "tools"
-            if candidate.exists() and candidate.is_dir():
-                self.tools_dir = candidate
-            else:
-                # 2. Fall back to imported tools package location (installed package mode)
-                try:
-                    import tools
-
-                    self.tools_dir = Path(tools.__file__).parent
-                except Exception:
-                    self.tools_dir = candidate
-        else:
-            self.tools_dir = Path(tools_dir)
+        self._uses_default_bundle = tools_dir is None
+        self.tools_dir = _find_bundled_tools_root() if tools_dir is None else Path(tools_dir)
 
         self.tools: Dict[str, Dict] = {}
         self.load_errors: Dict[str, str] = {}
@@ -62,6 +49,9 @@ class ToolRegistry:
         """Scan the tools directory and register tool manifests (lazy-loading adapters by default)."""
         self.tools = {}
         self.load_errors = {}
+
+        if self._uses_default_bundle:
+            validate_bundled_assets(self.tools_dir)
 
         if not self.tools_dir.exists():
             return

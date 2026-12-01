@@ -9,7 +9,7 @@ import json
 import types
 from enum import Enum
 from pathlib import Path
-from typing import Dict, Optional, Sequence
+from typing import Optional, Sequence
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -58,15 +58,40 @@ def _check_adapter_ast(source: str, adapter_path: Path) -> None:
                 )
 
 
-def _find_bundled_tools_root() -> Optional[Path]:
-    """Locate the first-party bundled tools directory in wheel or source layouts."""
-    here = Path(__file__).resolve()
-    for parent_idx in (2, 3):
-        if parent_idx < len(here.parents):
-            candidate = here.parents[parent_idx] / "tools"
-            if (candidate / "bundle_lock.json").is_file():
-                return candidate
-    return None
+def _find_bundled_tools_root() -> Path:
+    """Locate the bundle without importing an unrelated top-level tools package."""
+    package_root = Path(__file__).resolve().parents[1]
+    installed = package_root / "_bundled_tools"
+    checkout = package_root.parents[1]
+    if (
+        installed.is_dir()
+        or package_root.parent.name != "src"
+        or not (checkout / "pyproject.toml").is_file()
+    ):
+        return installed
+    return checkout / "tools"
+
+
+def _read_bundle_lock(root: Path) -> dict:
+    lock_path = root / "bundle_lock.json"
+    try:
+        adapters = json.loads(lock_path.read_text(encoding="utf-8"))["adapters"]
+        if not isinstance(adapters, dict) or not adapters:
+            raise ValueError("expected a non-empty adapters map")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise PluginSecurityError(
+            f"Cannot read bundled assets lockfile '{lock_path}': {exc}"
+        ) from exc
+    return adapters
+
+
+def validate_bundled_assets(root: Path) -> None:
+    """Fail startup when required files from the installed bundle are missing."""
+    for name in _read_bundle_lock(root):
+        for filename in ("adapter.py", "manifest.toml"):
+            asset = root / name / filename
+            if not asset.is_file():
+                raise PluginSecurityError(f"Required bundled asset '{asset}' is missing.")
 
 
 def _sha256_file(path: Path) -> str:
@@ -98,8 +123,6 @@ class PluginLoader:
     def _is_bundled_adapter(adapter_path: Path, manifest_path: Path) -> Optional[str]:
         """Return bundled tool name if paths resolve inside the first-party tools/ directory."""
         bundled_root = _find_bundled_tools_root()
-        if bundled_root is None:
-            return None
         resolved_root = bundled_root.resolve()
         adapter_resolved = adapter_path.resolve()
         manifest_resolved = manifest_path.resolve()
@@ -131,20 +154,9 @@ class PluginLoader:
             return
 
         bundled_root = _find_bundled_tools_root()
-        if bundled_root is None:
-            raise PluginSecurityError(
-                f"Bundled lockfile 'tools/bundle_lock.json' not found for '{tool_name}' in STRICT mode."
-            )
         lock_path = bundled_root / "bundle_lock.json"
-        try:
-            lock_data: Dict[str, object] = json.loads(lock_path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            raise PluginSecurityError(
-                f"Failed to read bundled lockfile '{lock_path}': {exc}"
-            ) from exc
-
-        adapters_map = lock_data.get("adapters")
-        if not isinstance(adapters_map, dict) or tool_name not in adapters_map:
+        adapters_map = _read_bundle_lock(bundled_root)
+        if tool_name not in adapters_map:
             raise PluginSecurityError(
                 f"Bundled adapter '{tool_name}' is missing from '{lock_path}' in STRICT mode."
             )
@@ -232,7 +244,10 @@ class PluginLoader:
         source = adapter_path.read_text(encoding="utf-8")
         _check_adapter_ast(source, adapter_path)
 
-        module_name = f"tools.{adapter_path.parent.name}.adapter"
+        namespace = "tools"
+        if bundled_name is not None and _find_bundled_tools_root().name == "_bundled_tools":
+            namespace = "ether._bundled_tools"
+        module_name = f"{namespace}.{adapter_path.parent.name}.adapter"
         module = types.ModuleType(module_name)
         module.__file__ = str(adapter_path)
         code = compile(source, str(adapter_path), "exec")

@@ -98,6 +98,14 @@ jobs:
       - name: Build Distribution Packages (sdist & wheel)
         run: uv build
 
+      - name: Smoke-test installed wheel and zero-config MCP
+        run: |
+          smoke_dir="$(mktemp -d)"
+          uv venv --python "${{ matrix.python-version }}" "$smoke_dir/venv"
+          uv pip install --python "$smoke_dir/venv/bin/python" dist/*.whl
+          cd "$smoke_dir"
+          "$smoke_dir/venv/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke_wheel.py"
+
   test-macos:
     name: Test (macOS, Python 3.12)
     needs: [lint]

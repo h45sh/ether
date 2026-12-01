@@ -230,7 +230,7 @@ class DnsPythonAdapter(ToolAdapter):
         flag_args = self.normalize_flags(params)
 
         # If user did not provide target query inside flags, attach resolved query
-        args = [sys.executable, "-m", "tools.dnspython.cli"]
+        args = [sys.executable, "-m", f"{__name__.rsplit('.', 1)[0]}.cli"]
 
         if query:
             args.append(query)
