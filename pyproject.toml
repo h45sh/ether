@@ -56,6 +56,7 @@ Roadmap = "https://github.com/h45sh/ether/blob/main/ROADMAP.md"
 Security = "https://github.com/h45sh/ether/blob/main/docs/SECURITY.md"
 
 [tool.hatch.build.targets.wheel]
+dev-mode-dirs = ["src", "."]
 sources = { "src" = "", "tools" = "ether/_bundled_tools" }
 only-include = ["src/ether", "tools"]
 
