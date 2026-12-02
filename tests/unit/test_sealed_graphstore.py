@@ -257,7 +257,7 @@ async def test_graph_upsert_replaces_preindexed_vectors(caplog, tmp_path, persis
         host_id, service_id = await store.upsert_findings_batch(session_id, [host, updated])
         query = updated.to_semantic_text()
         first_results = await store.semantic_search(session_id, query)
-        assert await store.upsert_findings_batch(session_id, [host, updated, updated]) == [
+        assert await store.upsert_findings_batch(session_id, [host, original, updated]) == [
             host_id,
             service_id,
             service_id,

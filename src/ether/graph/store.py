@@ -1093,10 +1093,13 @@ class GraphStore:
 
         # 5. Vector Indexing in vec_findings (sqlite-vec)
         node_texts = []
-        for finding in findings:
-            nid = self.generate_node_id(finding.schema_type, finding.pik)
+        for nid, finding in dict(zip(node_ids, findings, strict=True)).items():
+            meta = node_metadata[nid]
             try:
-                node_texts.append((nid, finding.to_semantic_text()))
+                merged_finding = finding.model_copy(
+                    update={"data": meta["data"], "status": meta["status"]}
+                )
+                node_texts.append((nid, merged_finding.to_semantic_text()))
             except Exception:
                 pass
         await self.vector_index.sync_node_embeddings(db, node_texts, session_id=session_id)
