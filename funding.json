@@ -59,7 +59,7 @@
         "guid": "foss-united-m1-m5-grant",
         "status": "active",
         "name": "6–8 Month Core Roadmap Grant (M1–M5 + M6 ADR & Adapter Ecosystem)",
-        "description": "Full-time maintainer stipend (6–8 months, ~75k–100k INR/month) to deliver Milestones M1–M5 from ROADMAP.md and establish a broad, zero-friction adapter ecosystem (expanding gracefully beyond offensive tools to defensive, blue-team, supply-chain, and general security CLI tools): M1 Truth (fix tools namespace packaging collision, decouple legacy code, publish verifiable benchmarks in docs/claims.md and real-world token ROI); M2 Scale (eliminate O(N^2) snapshot bottleneck to reach 100k nodes with p95 query <100ms, snapshot <1s, bit-for-bit WAL replay, and 10 concurrent sessions); M3 Signal (>=60% measured token reduction on agent diffs, <=8KB per 1k findings, 18/18 MCP tool annotations); M4 Boundary (harden SAFE mode into an OS/network egress and quota boundary with container fallback); M5 Interactive (headless PTY supervision for msfconsole/gdb/ssh, deterministic .cast replay, kill -9 WAL recovery); M6 Stretch (accepted ADR for multi-engine graph federation and onboarding external defensive/supply-chain adapters once M2–M3 exit).",
+        "description": "Full-time stipend (6-8 mo) to ship M1-M5 in ROADMAP.md and expand to defensive/supply-chain CLIs: M1 Truth (packaging, claims, token ROI); M2 Scale (100k nodes, <100ms p95, <1s snapshot, WAL replay); M3 Signal (>=60% token cut, 18/18 MCP annotations); M4 Boundary (SAFE egress/quota boundary, container fallback); M5 Interactive (PTY msfconsole/gdb/ssh, .cast replay); M6 Stretch (Mesh ADR + new adapters).",
         "amount": 600000,
         "currency": "INR",
         "frequency": "one-time",
