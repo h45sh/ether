@@ -1,5 +1,6 @@
 """Normalization filters for finding data."""
 
+import re
 from typing import Any, Dict
 from urllib.parse import urlparse, urlunparse
 
@@ -28,7 +29,7 @@ def canonicalize_host(ip_or_name: str) -> str:
 
 
 def canonicalize_url(url: str) -> str:
-    """Normalize a URL: lowercase scheme/host, strip default ports."""
+    """Normalize scheme, host, default ports, and HTTP(S) path separators."""
     try:
         parsed = urlparse(url)
         scheme = parsed.scheme.lower()
@@ -40,9 +41,11 @@ def canonicalize_url(url: str) -> str:
         elif scheme == "https" and netloc.endswith(":443"):
             netloc = netloc[:-4]
 
-        return urlunparse(
-            (scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)
-        )
+        path = parsed.path
+        if scheme in ("http", "https") and netloc:
+            path = re.sub(r"/{2,}", "/", path) or "/"
+
+        return urlunparse((scheme, netloc, path, parsed.params, parsed.query, parsed.fragment))
     except Exception:
         return url
 

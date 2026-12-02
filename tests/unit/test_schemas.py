@@ -247,7 +247,7 @@ SCHEMA_CONTRACT_CASES = [
             port=8080,
         ),
         "web.technology",
-        {"url": "http://192.168.1.10:8080", "technology_name": "Apache Tomcat"},
+        {"url": "http://192.168.1.10:8080/", "technology_name": "Apache Tomcat"},
         (
             "network.service",
             {"host_ip": "192.168.1.10", "port": 8080, "protocol": "tcp"},

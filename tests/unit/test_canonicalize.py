@@ -24,8 +24,13 @@ def test_canonicalize_port():
 
 def test_canonicalize_url():
     assert canonicalize_url("HTTP://example.com:80/PATH/") == "http://example.com/PATH/"
-    assert canonicalize_url("https://example.com") == "https://example.com"
+    assert canonicalize_url("HTTPS://EXAMPLE.COM:443") == "https://example.com/"
     assert canonicalize_url("HTTP://example.com:443/api") == "http://example.com:443/api"
+    assert (
+        canonicalize_url("https://EXAMPLE.COM//API///x%2Fy/;v=1?q=//value#A//B")
+        == "https://example.com/API/x%2Fy/;v=1?q=//value#A//B"
+    )
+    assert canonicalize_url("ftp://EXAMPLE.COM//api") == "ftp://example.com//api"
 
 
 def test_canonicalize_field():

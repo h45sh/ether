@@ -22,7 +22,7 @@ def test_nuclei_build_command(adapter):
     assert cmd[0] == "nuclei"
     assert "-u" in cmd
     url_idx = cmd.index("-u") + 1
-    assert cmd[url_idx] == "http://example.com"
+    assert cmd[url_idx] == "http://example.com/"
     assert "-jsonl" in cmd
     assert "-silent" in cmd
 

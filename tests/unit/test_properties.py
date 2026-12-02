@@ -30,6 +30,7 @@ from ether.common.canonicalize import (
     canonicalize_host,
     canonicalize_mapping,
     canonicalize_port,
+    canonicalize_url,
 )
 from ether.gateway.gate import is_blocked_destination
 from ether.graph.store import GraphStore
@@ -46,6 +47,15 @@ def test_canonicalize_host_idempotence(text):
     first = canonicalize_host(text)
     second = canonicalize_host(first)
     assert first == second
+
+
+@given(
+    st.sampled_from(["HTTP://EXAMPLE.COM:80", "HTTPS://EXAMPLE.COM:443", "http://example.com:443"]),
+    st.lists(st.from_regex(r"/{1,5}[A-Za-z0-9._~%-]{0,12}", fullmatch=True), max_size=6),
+)
+def test_canonicalize_url_idempotence(origin, path_segments):
+    normalized = canonicalize_url(origin + "".join(path_segments))
+    assert canonicalize_url(normalized) == normalized
 
 
 @given(
