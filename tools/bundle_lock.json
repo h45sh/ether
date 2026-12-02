@@ -89,7 +89,7 @@
       "manifest_sha256": "a188e4f90a8625e2ca4824114e855f3fe7991f83fb279e22a535c8fb4b628a69"
     },
     "nuclei": {
-      "adapter_sha256": "be03a1fa8751a18dd298e95fc03696be189b449c31b4792c70d3a02f48434003",
+      "adapter_sha256": "58cf207e8f3ed413906c6925ff42f68eb45e653b1dbba71c86ab1df7d52f5cb6",
       "manifest_sha256": "194afefbcdce25c9fabf8f7da1e270f3dd14e31b21a37acd127820459e685c5a"
     },
     "postgres_probe": {

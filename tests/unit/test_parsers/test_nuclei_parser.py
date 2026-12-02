@@ -24,7 +24,8 @@ def test_nuclei_build_command(adapter):
     url_idx = cmd.index("-u") + 1
     assert cmd[url_idx] == "http://example.com/"
     assert "-jsonl" in cmd
-    assert "-silent" in cmd
+    assert "-silent" not in cmd
+    assert "-silent" in adapter.build_command(endpoint, {"flags": "-silent"})
 
     # 2. Target is network.host
     host = NetworkHost.create(ip="10.0.0.1")
@@ -70,3 +71,24 @@ async def test_nuclei_parse_jsonl_output(adapter):
     assert m.pik["check_id"] == "git-config-exposure"
     assert m.data["severity"] == "medium"
     assert m.data["remediation"] == "Remove .git directory from public webroot."
+
+
+@pytest.mark.asyncio
+async def test_nuclei_ignores_generic_waf_detection_in_diagnostic_output(adapter):
+    sample_output = """
+[INF] Loading templates
+{"template-id":"waf-detect","info":{"name":"WAF Detection","severity":"info","tags":["waf","tech"]},"matched-at":"https://example.test/"}
+{"template-id":"tech-example","info":{"name":"Example Server","tags":["tech"]},"matched-at":"HTTPS://EXAMPLE.TEST:443//docs?q=//"}
+{"template-id":"example-exposure","info":{"name":"Example Exposure","tags":["exposure"]},"matched-at":"HTTPS://EXAMPLE.TEST:443//docs?q=//"}
+"""
+    target = WebEndpoint.create(url="https://example.test/")
+    findings = [f async for f in adapter.parse_output(sample_output, target)]
+
+    technology, misconfig = findings
+    expected_url = "https://example.test/docs?q=//"
+    assert isinstance(technology, WebTechnology)
+    assert technology.pik["url"] == technology.data["url"] == expected_url
+    assert isinstance(misconfig, AuditMisconfig)
+    assert misconfig.pik["target"] == misconfig.data["target"] == expected_url
+    assert misconfig.parent is not None
+    assert misconfig.parent.target_pik == {"url": expected_url}
