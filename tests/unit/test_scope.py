@@ -154,3 +154,27 @@ async def test_scope_check_destination_with_dns_resolver():
     )
     assert v_pub.allowed
     assert v_pub.reason == "ALLOWED_IN_SCOPE_DOMAIN"
+
+
+def test_scope_requires_full_cidr_coverage():
+    scope = EngagementScope(allowed_cidrs=["10.0.0.0/25", "10.0.0.128/25"])
+    assert ScopeValidator.is_in_scope("10.0.0.0/24", scope).allowed
+    verdict = ScopeValidator.is_in_scope("10.0.0.0/23", scope)
+    assert not verdict.allowed
+    assert verdict.reason == "OUT_OF_SCOPE_CIDR"
+
+
+@pytest.mark.asyncio
+async def test_scope_can_pin_an_allowed_dns_result_and_denies_empty_answers():
+    async def resolve(host: str) -> list[str]:
+        return ["192.0.2.2"] if host == "allowed.example" else []
+
+    scope = EngagementScope(allowed_cidrs=["192.0.2.0/24"])
+    allowed = await ScopeValidator.check_destination(
+        "https://allowed.example/", scope, dns_resolver=resolve, pin=True
+    )
+    assert allowed.allowed
+    assert allowed.normalized_target == "192.0.2.2"
+    denied = await ScopeValidator.check_destination("empty.example", scope, dns_resolver=resolve)
+    assert not denied.allowed
+    assert denied.reason == "UNRESOLVABLE_DOMAIN"

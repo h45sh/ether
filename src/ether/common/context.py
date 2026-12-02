@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Optional
 
+from ether.common.scope import EngagementScope
+
 
 @dataclass
 class ExecutionContext:
@@ -18,6 +20,8 @@ class ExecutionContext:
     timeout_seconds: Optional[int] = None
     runner: Optional[Any] = None
     spool_fn: Optional[Callable[[str, bool], Awaitable[None]]] = None
+
+    scope: Optional[EngagementScope] = None
 
     async def spool_line(self, line: str, is_error: bool = False) -> None:
         """Stream raw wire or process output text to disk spooler and listeners."""

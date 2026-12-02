@@ -128,8 +128,13 @@ class ScopeValidator:
         ip_obj = cls._parse_ip(host)
 
         if ip_obj is not None:
+            network = ipaddress.ip_network(host, strict=False) if "/" in host else None
             # Check Metadata IP
-            if str(ip_obj) in METADATA_IPS and not active_scope.allow_metadata:
+            includes_metadata = str(ip_obj) in METADATA_IPS or (
+                network is not None
+                and any(ipaddress.ip_address(address) in network for address in METADATA_IPS)
+            )
+            if includes_metadata and not active_scope.allow_metadata:
                 if policy_is_unrestricted:
                     return ScopeVerdict(
                         allowed=True,
@@ -145,7 +150,13 @@ class ScopeValidator:
                 isinstance(ip_obj, ipaddress.IPv4Address)
                 and ip_obj in ipaddress.IPv4Network("0.0.0.0/8")
             )
-            if (ip_obj.is_loopback or is_unspecified_or_zero) and not active_scope.allow_loopback:
+            includes_loopback = network is not None and any(
+                network.overlaps(ipaddress.ip_network(block))
+                for block in ("127.0.0.0/8", "0.0.0.0/8", "::1/128", "::/128")
+            )
+            if (
+                ip_obj.is_loopback or is_unspecified_or_zero or includes_loopback
+            ) and not active_scope.allow_loopback:
                 if policy_is_unrestricted:
                     return ScopeVerdict(
                         allowed=True,
@@ -159,8 +170,12 @@ class ScopeValidator:
                 )
 
             # Check Link-Local
+            includes_link_local = network is not None and any(
+                network.overlaps(ipaddress.ip_network(block))
+                for block in ("169.254.0.0/16", "fe80::/10")
+            )
             if (
-                ip_obj.is_link_local
+                (ip_obj.is_link_local or includes_link_local)
                 and not active_scope.allow_link_local
                 and not active_scope.allow_metadata
             ):
@@ -176,13 +191,29 @@ class ScopeValidator:
 
             # Check allowed CIDRs if specified
             if active_scope.allowed_cidrs:
-                trie = IPRadixTrie()
+                allowed_networks = []
                 for cidr in active_scope.allowed_cidrs:
                     try:
-                        trie.insert(cidr)
+                        allowed_networks.append(ipaddress.ip_network(cidr, strict=False))
                     except ValueError:
                         pass
-                if not trie.contains(ip_obj):
+                if network is None:
+                    trie = IPRadixTrie()
+                    for allowed in allowed_networks:
+                        trie.insert(allowed)
+                    within_scope = trie.contains(ip_obj)
+                else:
+                    if isinstance(network, ipaddress.IPv4Network):
+                        collapsed_v4 = ipaddress.collapse_addresses(
+                            n for n in allowed_networks if isinstance(n, ipaddress.IPv4Network)
+                        )
+                        within_scope = any(network.subnet_of(allowed) for allowed in collapsed_v4)
+                    else:
+                        collapsed_v6 = ipaddress.collapse_addresses(
+                            n for n in allowed_networks if isinstance(n, ipaddress.IPv6Network)
+                        )
+                        within_scope = any(network.subnet_of(allowed) for allowed in collapsed_v6)
+                if not within_scope:
                     if policy_is_unrestricted:
                         return ScopeVerdict(
                             allowed=True,
@@ -224,8 +255,10 @@ class ScopeValidator:
         scope: Optional[EngagementScope] = None,
         policy_is_unrestricted: bool = False,
         dns_resolver: Optional[Callable[[str], Awaitable[List[str]]]] = None,
+        *,
+        pin: bool = False,
     ) -> ScopeVerdict:
-        """Async pre-connect destination check with DNS resolution and injectable resolver."""
+        """Validate all DNS answers. With pin=True, return a checked IP as normalized_target."""
         verdict = cls.is_in_scope(
             target, scope=scope, policy_is_unrestricted=policy_is_unrestricted
         )
@@ -264,6 +297,10 @@ class ScopeValidator:
                     )
                 return verdict
 
+        if not resolved_ips and not policy_is_unrestricted:
+            return ScopeVerdict(False, "UNRESOLVABLE_DOMAIN", host)
+
+        pinned_ip: Optional[str] = None
         warning_verdict: Optional[ScopeVerdict] = None
         for ip_str in resolved_ips:
             ip_verdict = cls.is_in_scope(
@@ -271,7 +308,10 @@ class ScopeValidator:
             )
             if not ip_verdict.allowed:
                 return ip_verdict
+            if pinned_ip is None:
+                pinned_ip = ip_verdict.normalized_target
             if ip_verdict.reason.startswith("WARNING_") and warning_verdict is None:
                 warning_verdict = ip_verdict
 
-        return warning_verdict if warning_verdict is not None else verdict
+        result = warning_verdict if warning_verdict is not None else verdict
+        return result._replace(normalized_target=pinned_ip) if pin and pinned_ip else result

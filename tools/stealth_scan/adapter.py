@@ -5,12 +5,14 @@ import ipaddress
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ether.common.context import ExecutionContext
+from ether.common.exceptions import PolicyViolationError
 from ether.common.raw_net import (
     PORT_SERVICES,
     RawNetworkGovernor,
     has_raw_socket_capability,
     parse_ports_spec,
 )
+from ether.common.scope import ScopeValidator
 from ether.registry.adapter import ToolAdapter
 from ether.schemas.base import BaseFinding
 from ether.schemas.network import NetworkHost, NetworkService
@@ -100,6 +102,15 @@ class StealthScanAdapter(ToolAdapter):
         if not host:
             await context.spool_line("No valid target host or IP provided.", is_error=True)
             return
+
+        if context.policy.lower() not in ("unrestricted", "gatepolicy.unrestricted"):
+            verdict = await ScopeValidator.check_destination(host, scope=context.scope, pin=True)
+            if not verdict.allowed:
+                raise PolicyViolationError(
+                    f"Target '{host}' blocked by scope policy ({verdict.reason})."
+                )
+            if "/" not in host:
+                host = verdict.normalized_target or host
 
         flags_str = str(params.get("flags") or params.get("raw_flags") or "").strip()
         mode_val = params.get("mode")

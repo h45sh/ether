@@ -18,6 +18,7 @@ asynchronous TCP connect probes.
 [input]
 accepts = ["network.host", "network.service"]
 target_types = ["ip", "cidr", "domain"]
+pipeline_params = ["mode", "ports"]
 
 [output]
 produces = ["network.host", "network.service"]

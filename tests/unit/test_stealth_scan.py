@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from ether.common.context import ExecutionContext
+from ether.common.scope import EngagementScope
 from ether.schemas.network import NetworkHost, NetworkService
 from tools.stealth_scan.adapter import StealthScanAdapter, parse_ports_spec
 
@@ -12,6 +13,8 @@ from tools.stealth_scan.adapter import StealthScanAdapter, parse_ports_spec
 @pytest.fixture
 def mock_context():
     ctx = MagicMock(spec=ExecutionContext)
+    ctx.policy = "safe"
+    ctx.scope = EngagementScope(allow_loopback=True)
     ctx.spool_line = AsyncMock()
     return ctx
 

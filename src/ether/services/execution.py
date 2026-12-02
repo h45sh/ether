@@ -9,7 +9,7 @@ from uuid import UUID
 
 from ether.common import sanitize_untrusted_output
 from ether.common.exceptions import ExecutionErrorCategory
-from ether.core.pipeline import PipelineEngine, PipelineParser
+from ether.core.pipeline import PipelineEngine, PipelineParser, PipelineStage
 from ether.core.session import (
     ExecutionChunk,
     ExecutionCompleted,
@@ -22,7 +22,15 @@ from ether.schemas.power import ActionRequest, JobStatusEnum
 
 if TYPE_CHECKING:
     from ether.gateway.gate import ActionGateway
+    from ether.gateway.preflight import PreflightReport
     from ether.graph.store import GraphStore
+    from ether.schemas.base import BaseFinding
+
+
+class _PipelinePreflightRejected(Exception):
+    def __init__(self, report: PreflightReport, message: str):
+        super().__init__(message)
+        self.report = report
 
 
 class SupervisedExecutionService:
@@ -326,21 +334,26 @@ class SupervisedExecutionService:
                 "message": "No pipeline stages found.",
             }
 
-        first_stage = stages[0]
-        raw_target = first_stage.params.get("target") or "127.0.0.1"
-        report = self.gateway.preflight_verify(
-            tool_name=first_stage.tool_name, target=raw_target, flags=""
-        )
-        if not report.is_valid:
-            return self._format_preflight_rejection(
-                report=report,
-                message=f"Pipeline stage '{first_stage.tool_name}' against '{raw_target}' rejected by policy {self.gateway.policy.value}.",
+        pipeline_session_id = session_id
+
+        async def validate_stage(stage: PipelineStage, target: BaseFinding) -> None:
+            action = ActionRequest(
+                session_id=UUID(pipeline_session_id), tool_name=stage.tool_name, params=stage.params
             )
+            report = await self.gateway.verify_action(action, target_finding=target)
+            if not report.is_valid:
+                raise _PipelinePreflightRejected(
+                    report,
+                    f"Pipeline stage '{stage.tool_name}' against '{report.target}' "
+                    f"rejected by policy {self.gateway.policy.value}.",
+                )
 
         engine = PipelineEngine(
             self.gateway.registry,
             store=self.store,
-            command_runner=getattr(self.exec_sess, "command_runner", None),
+            command_runner=self.exec_sess.runner,
+            validate_stage=validate_stage,
+            scope=self.gateway.scope,
         )
         collected: List[Dict[str, Any]] = []
         try:
@@ -356,6 +369,8 @@ class SupervisedExecutionService:
                         "data": finding.data,
                     }
                 )
+        except _PipelinePreflightRejected as error:
+            return self._format_preflight_rejection(error.report, str(error))
         except Exception as e:
             return {
                 "is_error": True,
