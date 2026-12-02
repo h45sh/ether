@@ -1,0 +1,97 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.1.0",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Harshwardhan Patil",
+    "email": "harshwardhan@h45sh.com",
+    "description": "Independent security engineer and open-source creator/maintainer of Ether (ether-core), based in India. Building foundational, headless open-source security infrastructure so solo practitioners, researchers, and engineering teams can run and audit security tools deterministically with minimal friction.",
+    "webpageUrl": {
+      "url": "https://github.com/h45sh"
+    }
+  },
+  "projects": [
+    {
+      "guid": "ether-core",
+      "name": "Ether",
+      "description": "Headless, reactive process supervisor and deterministic graph telemetry engine for security tooling and AI agents. Spawns CLI security tools as pure argument vectors, normalizes outputs into typed Pydantic schemas, indexes findings by SHA-256 Primary Identity Keys in an event-sourced SQLite graph, and exposes results over CLI, Python SDK, and MCP with zero UI coupling.",
+      "webpageUrl": {
+        "url": "https://github.com/h45sh/ether"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/h45sh/ether"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "security",
+        "cybersecurity",
+        "cli",
+        "developer-tools",
+        "python",
+        "sqlite",
+        "mcp",
+        "telemetry",
+        "process-supervisor",
+        "open-source"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-transfer-inr",
+        "type": "bank",
+        "address": "Indian bank transfer (NEFT/IMPS) — account details shared upon grant approval",
+        "description": "Primary disbursement channel for institutional and foundation grants in INR."
+      },
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/h45sh",
+        "description": "Recurring or one-time community sponsorships via GitHub Sponsors."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "foss-united-m1-m5-grant",
+        "status": "active",
+        "name": "6–8 Month Core Roadmap Grant (M1–M5 + M6 ADR & Adapter Ecosystem)",
+        "description": "Full-time maintainer stipend (6–8 months, ~75k–100k INR/month) to deliver Milestones M1–M5 from ROADMAP.md and establish a broad, zero-friction adapter ecosystem (expanding gracefully beyond offensive tools to defensive, blue-team, supply-chain, and general security CLI tools): M1 Truth (fix tools namespace packaging collision, decouple legacy code, publish verifiable benchmarks in docs/claims.md and real-world token ROI); M2 Scale (eliminate O(N^2) snapshot bottleneck to reach 100k nodes with p95 query <100ms, snapshot <1s, bit-for-bit WAL replay, and 10 concurrent sessions); M3 Signal (>=60% measured token reduction on agent diffs, <=8KB per 1k findings, 18/18 MCP tool annotations); M4 Boundary (harden SAFE mode into an OS/network egress and quota boundary with container fallback); M5 Interactive (headless PTY supervision for msfconsole/gdb/ssh, deterministic .cast replay, kill -9 WAL recovery); M6 Stretch (accepted ADR for multi-engine graph federation and onboarding external defensive/supply-chain adapters once M2–M3 exit).",
+        "amount": 600000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer-inr"
+        ]
+      },
+      {
+        "guid": "local-test-lab-and-cloud-infra",
+        "status": "active",
+        "name": "Isolated Test Lab Server & Cloud CI Credits (M2/M4/M5)",
+        "description": "One-time hardware grant (or equivalent device/infra support) for a dedicated local bare-metal test server to run isolated VMs/containers for red-team, offensive CLI, M4 boundary/escape, and M5 interactive PTY (msfconsole/gdb/ssh) test suites that public cloud providers prohibit under Acceptable Use Policies. Also seeking partner cloud credits for non-offensive CI and M2 100k-node graph scale benchmarks.",
+        "amount": 120000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer-inr"
+        ]
+      },
+      {
+        "guid": "monthly-maintainer-support",
+        "status": "active",
+        "name": "Monthly Maintainer Support",
+        "description": "Ongoing support for maintenance, security adapter updates, fuzz testing, and community support.",
+        "amount": 0,
+        "currency": "INR",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors",
+          "bank-transfer-inr"
+        ]
+      }
+    ]
+  }
+}
