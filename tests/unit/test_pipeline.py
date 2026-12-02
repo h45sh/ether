@@ -1,6 +1,7 @@
 """Unit tests for Reactive Pipeline DAG Engine (Ticket 09)."""
 
 import pytest
+import pytest_asyncio
 
 from ether.core.pipeline import PipelineEngine, PipelineParser
 from ether.graph.store import GraphStore
@@ -86,7 +87,7 @@ def test_pipeline_parser_empty():
 async def test_pipeline_engine_streaming(mock_registry):
     engine = PipelineEngine(registry=mock_registry, max_concurrent=5, queue_size=10)
     findings = []
-    async for finding in engine.execute_pipeline("mock_recon | mock_port"):
+    async for finding in engine.execute_pipeline("mock_recon | mock_port", policy="unrestricted"):
         findings.append(finding)
 
     # mock_recon produces 3 hosts, mock_port produces 1 service for each host -> 3 services
@@ -107,7 +108,9 @@ async def test_pipeline_engine_with_graph_persistence(mock_registry, tmp_path):
 
     engine = PipelineEngine(registry=mock_registry, store=store, max_concurrent=5)
     findings = []
-    async for finding in engine.execute_pipeline("mock_recon | mock_port", session_id=sess_id):
+    async for finding in engine.execute_pipeline(
+        "mock_recon | mock_port", session_id=sess_id, policy="unrestricted"
+    ):
         findings.append(finding)
 
     assert len(findings) == 3
@@ -225,7 +228,9 @@ async def test_pipeline_engine_executes_tier_b_via_command_runner_and_infers_dom
     engine = PipelineEngine(registry=reg, store=store, command_runner=runner)
 
     findings = []
-    async for f in engine.execute_pipeline("tier_b_tool(target=example.com)", session_id=sess_id):
+    async for f in engine.execute_pipeline(
+        "tier_b_tool(target=example.com)", session_id=sess_id, policy="unrestricted"
+    ):
         findings.append(f)
 
     assert len(findings) == 1
@@ -280,3 +285,108 @@ async def test_supervised_execution_service_execute_pipeline(tmp_path):
     assert ok_res["stages"] == ["mock_recon", "mock_port"]
     assert ok_res["total_findings"] == 3
     await store.close()
+
+
+@pytest_asyncio.fixture
+async def pipeline_store():
+    store = GraphStore(":memory:")
+    await store.initialize()
+    try:
+        yield store
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_safe_pipeline_checks_downstream_scope(mock_registry, pipeline_store):
+    from ether.gateway.gate import ActionGateway
+    from ether.services.execution import SupervisedExecutionService
+
+    store = pipeline_store
+    gateway = ActionGateway(mock_registry, store=store, allowed_cidrs=["192.0.2.0/24"])
+    service = SupervisedExecutionService(gateway, store)
+    result = await service.execute_pipeline("mock_recon(target=192.0.2.1) | mock_port")
+    assert result["error"] == "PreflightGateRejected"
+    assert "10.0.0." in result["message"]
+
+
+@pytest.mark.parametrize("flags", ["-oN x", "--script=x", "--config=x", "-iL x"])
+@pytest.mark.asyncio
+async def test_safe_pipeline_rejects_blocked_flags(mock_registry, pipeline_store, flags):
+    from ether.gateway.gate import ActionGateway
+    from ether.services.execution import SupervisedExecutionService
+
+    store = pipeline_store
+    service = SupervisedExecutionService(ActionGateway(mock_registry, store=store), store)
+    result = await service.execute_pipeline(f"mock_recon(target=192.0.2.1, flags={flags})")
+    assert result["error"] == "PreflightGateRejected"
+
+
+@pytest.mark.asyncio
+async def test_safe_pipeline_allows_in_scope_chain_and_rejects_undeclared_params(
+    mock_registry, pipeline_store
+):
+    from ether.gateway.gate import ActionGateway
+    from ether.services.execution import SupervisedExecutionService
+
+    gateway = ActionGateway(mock_registry, store=pipeline_store, allowed_cidrs=["10.0.0.0/8"])
+    service = SupervisedExecutionService(gateway, pipeline_store)
+
+    result = await service.execute_pipeline("mock_recon(target=10.0.0.10) | mock_port")
+    assert result["total_findings"] == 3
+
+    result = await service.execute_pipeline("mock_recon(target=10.0.0.10) | mock_port(extra=x)")
+    assert result["error"] == "InvalidPipeline"
+    assert "Undeclared pipeline parameters" in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_safe_scope_rejects_domain_resolution_before_probe(monkeypatch, pipeline_store):
+    import asyncio
+    import socket
+    from unittest.mock import AsyncMock
+
+    from ether.common.context import ExecutionContext
+    from ether.common.exceptions import PolicyViolationError
+    from ether.gateway.gate import ActionGateway, ActionValidationError
+    from ether.schemas.dns import DomainInfo
+    from ether.schemas.power import ActionRequest
+    from tools.http_probe.adapter import HTTPProbeAdapter
+    from tools.stealth_scan.adapter import StealthScanAdapter
+
+    dns = AsyncMock(return_value=[(socket.AF_INET, 0, 0, "", ("192.0.2.5", 0))])
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", dns)
+    connect = AsyncMock(side_effect=AssertionError("Blocked destination reached socket layer"))
+    monkeypatch.setattr(asyncio, "open_connection", connect)
+    registry = ToolRegistry()
+    registry.tools["http_probe"] = {"adapter": HTTPProbeAdapter(), "manifest": None}
+    gateway = ActionGateway(registry, store=pipeline_store, allowed_cidrs=["10.0.0.0/8"])
+    _, session_id = await pipeline_store.get_or_create_default_session()
+    target = DomainInfo.create("out-of-scope.example")
+    node_id = await pipeline_store.upsert_finding(session_id, target)
+
+    from uuid import UUID
+
+    with pytest.raises(ActionValidationError, match="OUT_OF_SCOPE_CIDR"):
+        await gateway.validate_action(
+            ActionRequest(
+                session_id=UUID(session_id), tool_name="http_probe", target_entity_id=node_id
+            )
+        )
+
+    context = ExecutionContext(action_id="test", session_id=session_id, scope=gateway.scope)
+    for adapter in (HTTPProbeAdapter(), StealthScanAdapter()):
+        with pytest.raises(PolicyViolationError, match="OUT_OF_SCOPE_CIDR"):
+            async for _ in adapter.execute_action(target, {}, context):
+                pytest.fail("An out-of-scope target produced a finding")
+    connect.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_standalone_safe_pipeline_requires_validation(mock_registry):
+    from ether.common.exceptions import PolicyViolationError
+
+    engine = PipelineEngine(registry=mock_registry)
+    with pytest.raises(PolicyViolationError, match="requires a stage validator"):
+        async for _ in engine.execute_pipeline("mock_recon(target=192.0.2.1)"):
+            pytest.fail("SAFE pipeline executed without a validator")

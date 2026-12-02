@@ -5,7 +5,6 @@ from typing import Any
 from ether.cli.context import EXIT_RUNTIME_ERROR, EXIT_SUCCESS, CliContext
 from ether.cli.formatters import print_error, print_json
 from ether.gateway.gate import ActionGateway, GatePolicy
-from ether.registry.registry import ToolRegistry
 from ether.services.execution import SupervisedExecutionService
 
 
@@ -19,8 +18,7 @@ async def handle_pipeline_run(args: Any, context: CliContext) -> int:
         return EXIT_RUNTIME_ERROR
 
     session_id = getattr(args, "session", None) or getattr(args, "session_id", None)
-    registry = ToolRegistry(context.tools_dir)
-    registry.load_tools()
+    registry = context.get_registry()
 
     async with context.open_store() as store:
         policy = (
@@ -28,7 +26,7 @@ async def handle_pipeline_run(args: Any, context: CliContext) -> int:
             if not isinstance(context.policy, GatePolicy)
             else context.policy
         )
-        gw = ActionGateway(registry=registry, store=store, policy=policy)
+        gw = ActionGateway(registry=registry, store=store, policy=policy, settings=context.settings)
         service = SupervisedExecutionService(gateway=gw, store=store)
         result = await service.execute_pipeline(expression=expression, session_id=session_id)
 

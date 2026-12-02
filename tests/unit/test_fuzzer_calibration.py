@@ -105,3 +105,22 @@ async def test_gobuster_adapter_injects_exclude_length():
         call_kwargs = mock_context.runner.run.call_args[1]
         assert "--exclude-length" in call_kwargs["params"]["flags"]
         assert "2048" in call_kwargs["params"]["flags"]
+
+
+@pytest.mark.asyncio
+async def test_calibration_does_not_fetch_out_of_scope_redirect(monkeypatch):
+    from ether.common.exceptions import PolicyViolationError
+    from ether.common.scope import EngagementScope
+
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://198.51.100.1/other"})
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **kwargs: httpx.MockTransport(respond))
+    with pytest.raises(PolicyViolationError, match="OUT_OF_SCOPE_CIDR"):
+        await calibrate_fuzzer_baseline(
+            "https://192.0.2.1", scope=EngagementScope(allowed_cidrs=["192.0.2.0/24"])
+        )
+    assert requests == ["192.0.2.1"]

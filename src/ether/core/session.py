@@ -1031,6 +1031,7 @@ class ExecutionSession:
             timeout_seconds=getattr(action, "timeout_seconds", None),
             runner=self.runner,
             spool_fn=handle_spool,
+            scope=getattr(self.gateway, "scope", None),
         )
 
         err_msg = None

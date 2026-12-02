@@ -5,21 +5,22 @@ with bounded memory queues, backpressure concurrency throttling, and graph-drive
 """
 
 import asyncio
-import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
+from uuid import uuid4
 
 from ether.common.context import ExecutionContext
+from ether.common.exceptions import PolicyViolationError
+from ether.common.scope import EngagementScope
 from ether.core.executor import Executor
 from ether.core.session import CommandRunner
 from ether.graph.store import GraphStore
 from ether.registry.adapter import ToolAdapter
+from ether.registry.manifest import Manifest
 from ether.registry.registry import ToolRegistry
 from ether.registry.target_inference import infer_target_finding
 from ether.schemas.base import BaseFinding
-
-logger = logging.getLogger(__name__)
 
 _STAGE_PATTERN = re.compile(r"^([a-zA-Z0-9_-]+)(?:\((.*)\))?$")
 
@@ -31,7 +32,7 @@ class PipelineStage:
     tool_name: str
     params: Dict[str, Any] = field(default_factory=dict)
     adapter: Optional[ToolAdapter] = None
-    manifest: Optional[Any] = None
+    manifest: Optional[Manifest] = None
 
 
 @dataclass
@@ -45,7 +46,7 @@ class PipelineExecutionStats:
 
 
 class PipelineParser:
-    """Parses declarative pipe expressions into structured pipeline stages."""
+    """Parse pipeline stages. Manifests declare adapter-specific keys in input.pipeline_params."""
 
     @classmethod
     def parse(cls, expression: str, registry: ToolRegistry) -> List[PipelineStage]:
@@ -77,12 +78,20 @@ class PipelineParser:
             if not tool_data:
                 raise ValueError(f"Unknown tool '{tool_name}' in pipeline stage.")
 
+            manifest = tool_data.get("manifest")
+            declared = manifest.input.get("pipeline_params", []) if manifest else []
+            unknown = params.keys() - {"target", "flags", *declared}
+            if unknown:
+                raise ValueError(
+                    f"Undeclared pipeline parameters for '{tool_name}': {', '.join(sorted(unknown))}."
+                )
+
             stages.append(
                 PipelineStage(
                     tool_name=tool_name,
                     params=params,
                     adapter=tool_data.get("adapter"),
-                    manifest=tool_data.get("manifest"),
+                    manifest=manifest,
                 )
             )
 
@@ -90,7 +99,7 @@ class PipelineParser:
 
 
 class PipelineEngine:
-    """Supervises concurrent reactive execution across chained pipeline stages."""
+    """Stream chained stages. SAFE execution requires a stage validator from the caller."""
 
     def __init__(
         self,
@@ -99,6 +108,8 @@ class PipelineEngine:
         max_concurrent: int = 50,
         queue_size: int = 500,
         command_runner: Optional[CommandRunner] = None,
+        validate_stage: Optional[Callable[[PipelineStage, BaseFinding], Awaitable[None]]] = None,
+        scope: Optional[EngagementScope] = None,
     ):
         self.registry = registry
         self.store = store
@@ -107,6 +118,8 @@ class PipelineEngine:
         self.command_runner: CommandRunner = (
             command_runner if command_runner is not None else Executor()
         )
+        self.validate_stage = validate_stage
+        self.scope = scope
         self._semaphore = asyncio.Semaphore(max_concurrent)
 
     async def execute_pipeline(
@@ -120,6 +133,8 @@ class PipelineEngine:
         stages = PipelineParser.parse(expression, self.registry)
         if not stages:
             return
+        if self.validate_stage is None and policy != "unrestricted":
+            raise PolicyViolationError("SAFE pipeline execution requires a stage validator.")
 
         # Single stage or multi-stage pipeline
         # Build stage queues: stage_queues[i] feeds stages[i]
@@ -127,7 +142,9 @@ class PipelineEngine:
         stage_queues: List[asyncio.Queue[Optional[BaseFinding]]] = [
             asyncio.Queue(maxsize=self.queue_size) for _ in range(num_stages)
         ]
-        output_queue: asyncio.Queue[Optional[BaseFinding]] = asyncio.Queue(maxsize=self.queue_size)
+        output_queue: asyncio.Queue[BaseFinding | Exception | None] = asyncio.Queue(
+            maxsize=self.queue_size
+        )
 
         # 1. Feed initial target into stage 0
         first_stage = stages[0]
@@ -137,60 +154,64 @@ class PipelineEngine:
             seed_target = infer_target_finding(raw_target)
 
         await stage_queues[0].put(seed_target)
-        await stage_queues[0].put(None)  # EOF for stage 0 inputs
 
         # 2. Worker runner for a stage
         async def _run_stage(stage_idx: int):
             in_q = stage_queues[stage_idx]
-            out_q = stage_queues[stage_idx + 1] if stage_idx + 1 < num_stages else output_queue
+            out_q = stage_queues[stage_idx + 1] if stage_idx + 1 < num_stages else None
             stage = stages[stage_idx]
             adapter = stage.adapter
 
-            context = ExecutionContext(
-                action_id=f"pipe-act-{stage_idx}",
-                session_id=session_id or "pipeline-session",
-                policy=policy,
-                runner=self.command_runner,
-            )
+            while True:
+                target_finding = await in_q.get()
+                in_q.task_done()
+                if target_finding is None:
+                    break
 
-            try:
-                while True:
-                    target_finding = await in_q.get()
-                    if target_finding is None:
-                        # Forward EOF downstream when all current stage inputs are exhausted
-                        in_q.task_done()
-                        break
-
-                    # Execute stage tool against this target
+                context = ExecutionContext(
+                    action_id=str(uuid4()),
+                    session_id=session_id or "pipeline-session",
+                    policy=policy,
+                    runner=self.command_runner,
+                    scope=self.scope,
+                )
+                try:
                     async with self._semaphore:
-                        try:
-                            if adapter is not None:
-                                async for finding in adapter.execute_action(
-                                    target_finding, stage.params, context
-                                ):
-                                    if self.store and session_id:
-                                        await self.store.upsert_finding(session_id, finding)
+                        if self.validate_stage is not None:
+                            await self.validate_stage(stage, target_finding)
+                        if adapter is not None:
+                            async for finding in adapter.execute_action(
+                                target_finding, stage.params, context
+                            ):
+                                if self.store and session_id:
+                                    await self.store.upsert_finding(session_id, finding)
+                                if out_q is None:
+                                    await output_queue.put(finding)
+                                else:
                                     await out_q.put(finding)
-                        except Exception as e:
-                            logger.error(f"Error in pipeline stage {stage.tool_name}: {e}")
+                except Exception as error:
+                    await output_queue.put(error)
+                    return
 
-                    in_q.task_done()
-            finally:
+                if stage_idx == 0:
+                    break  # Stage zero receives exactly one seed.
+
+            if out_q is None:
+                await output_queue.put(None)
+            else:
                 await out_q.put(None)
 
-        # 3. Launch worker tasks
         tasks = [asyncio.create_task(_run_stage(i)) for i in range(num_stages)]
-
-        # 4. Stream findings from the output queue to the consumer
-        active_terminal_eofs = 1
-        while active_terminal_eofs > 0:
-            finding = await output_queue.get()
-            if finding is None:
-                active_terminal_eofs -= 1
+        try:
+            while True:
+                result = await output_queue.get()
                 output_queue.task_done()
-                break
-            output_queue.task_done()
-            yield finding
-
-        # Clean up remaining tasks
-        await asyncio.gather(*tasks, return_exceptions=True)
+                if result is None:
+                    break
+                if isinstance(result, Exception):
+                    raise result
+                yield result
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

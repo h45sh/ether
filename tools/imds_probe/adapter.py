@@ -49,7 +49,7 @@ class ImdsProbeAdapter(ToolAdapter):
                     "Access to cloud metadata IP 169.254.169.254 is forbidden under GatePolicy.SAFE (SSRF defense)."
                 )
             verdict = await ScopeValidator.check_destination(
-                str(target_url), policy_is_unrestricted=False
+                str(target_url), scope=context.scope, policy_is_unrestricted=False
             )
             if not verdict.allowed:
                 raise PolicyViolationError(
@@ -59,7 +59,7 @@ class ImdsProbeAdapter(ToolAdapter):
         from ether.common.transport import PinnedTransport
 
         async with PinnedTransport.create_client(
-            scope=getattr(context, "scope", None),
+            scope=context.scope,
             timeout=3.0,
             policy_is_unrestricted=not is_safe,
             max_redirects=0,
@@ -88,7 +88,7 @@ class ImdsProbeAdapter(ToolAdapter):
         from ether.common.transport import PinnedTransport
 
         async with PinnedTransport.create_client(
-            scope=getattr(context, "scope", None),
+            scope=context.scope,
             timeout=3.0,
             policy_is_unrestricted=not is_safe,
             max_redirects=0,

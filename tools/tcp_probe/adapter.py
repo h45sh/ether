@@ -44,13 +44,17 @@ class TcpProbeAdapter(ToolAdapter):
         policy_str = str(getattr(context, "policy", "safe")).lower()
         is_unrestricted = "unrestricted" in policy_str
         verdict = await ScopeValidator.check_destination(
-            host, policy_is_unrestricted=is_unrestricted
+            host,
+            scope=context.scope,
+            policy_is_unrestricted=is_unrestricted,
+            pin=not is_unrestricted,
         )
         if not verdict.allowed:
             raise PolicyViolationError(
                 f"Target '{host}' blocked by SSRF policy ({verdict.reason})."
             )
 
+        connect_host = host if is_unrestricted else verdict.normalized_target or host
         timeout = float(params.get("timeout", 16.0))
         start_time = time.monotonic()
         banner: Optional[str] = None
@@ -58,7 +62,7 @@ class TcpProbeAdapter(ToolAdapter):
 
         try:
             reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port),
+                asyncio.open_connection(connect_host, port),
                 timeout=timeout,
             )
             connect_duration = time.monotonic() - start_time

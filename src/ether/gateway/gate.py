@@ -1,5 +1,6 @@
 """Validation and policy enforcement for tool actions."""
 
+import asyncio
 import ipaddress
 import json
 from enum import Enum
@@ -175,50 +176,62 @@ class ActionGateway:
         )
         return verifier.verify(tool_name=tool_name, target=target, flags=flags)
 
+    @staticmethod
+    def _target_from_pik(pik: Dict[str, Any]) -> str:
+        for key in ("url", "ip", "host_ip", "domain", "cidr", "target"):
+            if pik.get(key):
+                return str(pik[key])
+        return ""
+
     async def _resolve_entity_target_str(self, action: ActionRequest) -> str:
         """Resolve an ActionRequest's target_entity_id to its underlying target string."""
-        if not action.target_entity_id:
-            return ""
-        if self.store:
+        if action.target_entity_id and self.store:
             node = await self.store.get_node(str(action.session_id), action.target_entity_id)
             if node:
                 pik = node.get("pik")
                 if not isinstance(pik, dict):
-                    pik_json = node.get("pik_json", "")
-                    if pik_json:
-                        try:
-                            pik = json.loads(pik_json)
-                        except (TypeError, ValueError):
-                            pik = {}
+                    try:
+                        pik = json.loads(node.get("pik_json") or "{}")
+                    except (TypeError, ValueError):
+                        pik = {}
                 if isinstance(pik, dict):
-                    resolved = (
-                        pik.get("url")
-                        or pik.get("ip")
-                        or pik.get("host_ip")
-                        or pik.get("domain")
-                        or pik.get("cidr")
-                        or pik.get("target")
-                    )
-                    if resolved:
-                        return str(resolved)
-        return str(action.target_entity_id)
+                    target = self._target_from_pik(pik)
+                    if target:
+                        return target
+        return str(action.target_entity_id or action.params.get("target") or "")
 
-    async def verify_action(self, action: ActionRequest):
+    async def verify_action(
+        self, action: ActionRequest, *, target_finding: Optional[BaseFinding] = None
+    ):
         """Validate an action request returning a structured PreflightReport rather than raising exceptions."""
-        from ether.gateway.preflight import PreflightIssue
+        from ether.gateway.preflight import PreflightIssue, PreflightVerifier
 
-        flags_val = action.params.get("flags", "") if action.params else ""
+        flags_val = action.params.get("flags") or ""
         if isinstance(flags_val, list):
             flags_val = " ".join(str(f) for f in flags_val)
-        target_str = await self._resolve_entity_target_str(action)
-        report = self.preflight_verify(
+        if target_finding is None:
+            target_str = await self._resolve_entity_target_str(action)
+        else:
+            target_str = self._target_from_pik(target_finding.pik)
+            target_types = PreflightVerifier(registry=self.registry).get_tool_target_types(
+                action.tool_name
+            )
+            if "url" in target_types and not target_types.intersection({"ip", "cidr"}):
+                tool = self.registry.get_tool(action.tool_name)
+                if tool and tool.get("adapter"):
+                    target_str = tool["adapter"].extract_url(target_finding) or target_str
+        report = await asyncio.to_thread(
+            self.preflight_verify,
             tool_name=action.tool_name,
             target=target_str,
             flags=flags_val,
         )
 
         try:
-            await self.validate_action(action)
+            if target_finding is None:
+                await self.validate_action(action)
+            else:
+                await self.validate_action(action, target_finding=target_finding)
         except ActionValidationError as e:
             report.issues.append(
                 PreflightIssue(
@@ -348,7 +361,9 @@ class ActionGateway:
                 text = text.replace(placeholder, str(val))
         return text
 
-    async def validate_action(self, action: ActionRequest) -> bool:
+    async def validate_action(
+        self, action: ActionRequest, *, target_finding: Optional[BaseFinding] = None
+    ) -> bool:
         """Validate an action request against registry and store state.
 
         Raises:
@@ -423,40 +438,52 @@ class ActionGateway:
         # 4. Standard Validation for Registered Tools
         manifest = tool_data["manifest"]
 
-        # 5. Check if target entity exists and is compatible
-        # POLICY: For manual USER actions, we allow execution without a selected entity
-        # as they might be providing the target in the raw_flags (e.g., 'nmap 1.1.1.1')
-        if not action.target_entity_id:
-            if action.triggered_by == ActionSource.USER:
-                return True
+        target_schema = ""
+        target = ""
+        if target_finding is not None:
+            target_schema = target_finding.schema_type
+            target = self._target_from_pik(target_finding.pik)
+            if not target:
+                raise ActionValidationError("Pipeline target has no usable destination.")
+        elif action.target_entity_id and self.store:
+            node = await self.store.get_node(str(action.session_id), action.target_entity_id)
+            if not node:
+                raise ActionValidationError(
+                    f"Target entity '{action.target_entity_id}' not found in session '{action.session_id}'."
+                )
+
+            target_schema = node["schema_type"]
+            pik_str = node.get("pik_json", "")
+            if self.policy == GatePolicy.SAFE:
+                if is_blocked_destination(pik_str, allow_loopback=self.scope.allow_loopback):
+                    raise ActionValidationError(
+                        "Target entity points to a prohibited cloud metadata endpoint."
+                    )
+                if self._allowed_cidrs and not self.validate_target_scope(pik_str):
+                    raise ActionValidationError(
+                        "Target entity IP violates authorized engagement CIDR scope."
+                    )
+            target = self._target_from_pik(node.get("pik") or json.loads(pik_str or "{}"))
+        elif not action.target_entity_id and action.triggered_by != ActionSource.USER:
             raise ActionValidationError(
                 f"Tool '{action.tool_name}' requires a selected target entity."
             )
 
-        if not self.store:
-            return True
-        node = await self.store.get_node(str(action.session_id), action.target_entity_id)
-        if not node:
-            raise ActionValidationError(
-                f"Target entity '{action.target_entity_id}' not found in session '{action.session_id}'."
+        if self.policy == GatePolicy.SAFE:
+            destinations = dict.fromkeys(
+                str(value)
+                for value in (target, action.params.get("target"), action.params.get("url"))
+                if value
             )
+            for destination in destinations:
+                verdict = await ScopeValidator.check_destination(destination, scope=self.scope)
+                if not verdict.allowed:
+                    raise ActionValidationError(
+                        f"Destination '{destination}' blocked by scope/DNS policy ({verdict.reason})."
+                    )
 
-        # Enforce destination safety on the target entity (respecting GatePolicy.UNRESTRICTED)
-        if self.policy != GatePolicy.UNRESTRICTED:
-            pik_str = node.get("pik_json", "")
-            if is_blocked_destination(pik_str):
-                raise ActionValidationError(
-                    "Target entity points to a prohibited cloud metadata endpoint."
-                )
-
-            if self._allowed_cidrs and not self.validate_target_scope(pik_str):
-                raise ActionValidationError(
-                    "Target entity IP violates authorized engagement CIDR scope."
-                )
-
-        target_schema = node["schema_type"]
         accepted_inputs = manifest.input.get("accepts", []) if manifest else []
-        if accepted_inputs and target_schema not in accepted_inputs:
+        if target_schema and accepted_inputs and target_schema not in accepted_inputs:
             raise ActionValidationError(
                 f"Tool '{action.tool_name}' does not accept input type '{target_schema}'. "
                 f"Accepted types: {', '.join(accepted_inputs)}"

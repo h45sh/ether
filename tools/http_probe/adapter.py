@@ -97,7 +97,10 @@ class HTTPProbeAdapter(ToolAdapter):
         policy_str = str(getattr(context, "policy", "safe")).lower()
         is_unrestricted = "unrestricted" in policy_str
         verdict = await ScopeValidator.check_destination(
-            url, policy_is_unrestricted=is_unrestricted
+            url,
+            scope=context.scope,
+            policy_is_unrestricted=is_unrestricted,
+            pin=not is_unrestricted,
         )
         if not verdict.allowed:
             msg = f"Target '{url}' blocked by SSRF policy ({verdict.reason})."
@@ -135,7 +138,7 @@ class HTTPProbeAdapter(ToolAdapter):
                     redirect_url = urllib.parse.urljoin(str(response.request.url), location)
                     redirect_verdict = await ScopeValidator.check_destination(
                         redirect_url,
-                        scope=getattr(context, "scope", None),
+                        scope=context.scope,
                         policy_is_unrestricted=is_unrestricted,
                     )
                     if not redirect_verdict.allowed:
@@ -151,6 +154,10 @@ class HTTPProbeAdapter(ToolAdapter):
         hostname = parsed_url.hostname or ""
         scheme = parsed_url.scheme
         port = parsed_url.port or (443 if scheme == "https" else 80)
+
+        connect_host = hostname if is_unrestricted else verdict.normalized_target or hostname
+        if not is_unrestricted:
+            host_ip = host_ip or connect_host
 
         # Pre-resolve host IP if not already set
         if not host_ip:
@@ -173,7 +180,7 @@ class HTTPProbeAdapter(ToolAdapter):
 
             try:
                 with socket.create_connection(
-                    (hostname, port), timeout=min(timeout_sec, 5.0)
+                    (connect_host, port), timeout=min(timeout_sec, 5.0)
                 ) as sock:
                     with ssl_ctx.wrap_socket(sock, server_hostname=hostname) as ssock:
                         cert_der = ssock.getpeercert(binary_form=True)
@@ -189,13 +196,13 @@ class HTTPProbeAdapter(ToolAdapter):
 
         client_cm = (
             PinnedTransport.create_client(
-                scope=getattr(context, "scope", None),
+                scope=context.scope,
                 timeout=timeout_sec,
                 policy_is_unrestricted=is_unrestricted,
             )
             if verify_tls
             else PinnedTransport.create_unverified_client(
-                scope=getattr(context, "scope", None),
+                scope=context.scope,
                 timeout=timeout_sec,
                 policy_is_unrestricted=is_unrestricted,
             )

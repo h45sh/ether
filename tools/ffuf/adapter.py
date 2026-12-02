@@ -3,15 +3,16 @@
 import json
 import logging
 import re
-import ssl
 import uuid
 from typing import Any, AsyncIterator, Dict, List, Optional
 
+import httpcore
 import httpx
 
 from ether.common.context import ExecutionContext
 from ether.common.exceptions import PolicyViolationError
-from ether.common.scope import ScopeValidator
+from ether.common.scope import EngagementScope, ScopeValidator
+from ether.common.transport import PinnedTransport, SSRFPinnedError
 from ether.registry.adapter import ToolAdapter
 from ether.registry.assets import resolve_wordlist
 from ether.schemas.base import BaseFinding
@@ -25,6 +26,8 @@ async def calibrate_fuzzer_baseline(
     url: str,
     timeout_sec: float = 3.0,
     policy_is_unrestricted: bool = False,
+    *,
+    scope: Optional[EngagementScope] = None,
 ) -> Optional[Dict[str, Any]]:
     """Probe random non-existent path to detect custom 404 / wildcard response geometry.
 
@@ -36,7 +39,7 @@ async def calibrate_fuzzer_baseline(
         return None
 
     verdict = await ScopeValidator.check_destination(
-        url, policy_is_unrestricted=policy_is_unrestricted
+        url, scope=scope, policy_is_unrestricted=policy_is_unrestricted
     )
     if not verdict.allowed:
         raise PolicyViolationError(
@@ -46,11 +49,8 @@ async def calibrate_fuzzer_baseline(
     nonce = uuid.uuid4().hex[:8]
     probe_url = f"{url.rstrip('/')}/.ether_probe_{nonce}"
     try:
-        ssl_ctx = ssl.create_default_context()
-        ssl_ctx.check_hostname = False
-        ssl_ctx.verify_mode = ssl.CERT_NONE
-        async with httpx.AsyncClient(
-            verify=ssl_ctx, timeout=timeout_sec, follow_redirects=True
+        async with PinnedTransport.create_client(
+            scope=scope, timeout=timeout_sec, policy_is_unrestricted=policy_is_unrestricted
         ) as client:
             resp = await client.get(probe_url)
             text = resp.text
@@ -60,7 +60,14 @@ async def calibrate_fuzzer_baseline(
                 "words": len(text.split()),
                 "lines": len(text.splitlines()),
             }
-    except Exception as e:
+    except SSRFPinnedError as error:
+        raise PolicyViolationError(str(error)) from error
+    except (
+        httpx.HTTPError,
+        httpcore.NetworkError,
+        httpcore.TimeoutException,
+        httpcore.ProtocolError,
+    ) as e:
         logger.warning(f"Fuzzer baseline calibration failed-open on {probe_url}: {e}")
         return None
 
@@ -87,7 +94,9 @@ class FfufAdapter(ToolAdapter):
         url = self.extract_url(target)
         if url and not params.get("skip_calibration"):
             is_unrestricted = "unrestricted" in str(getattr(context, "policy", "safe")).lower()
-            calib = await calibrate_fuzzer_baseline(url, policy_is_unrestricted=is_unrestricted)
+            calib = await calibrate_fuzzer_baseline(
+                url, policy_is_unrestricted=is_unrestricted, scope=context.scope
+            )
             if calib and calib.get("size") is not None:
                 params = dict(params)
                 flag_list = self.normalize_flags(params)
