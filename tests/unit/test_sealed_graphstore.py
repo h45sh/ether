@@ -220,3 +220,53 @@ async def test_vec_findings_session_partitioned_search():
     assert all(r["session_id"] == s2 for r in results)
 
     await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+@pytest.mark.parametrize("persisted", [False, True], ids=["in-memory", "reopened"])
+async def test_graph_upsert_replaces_preindexed_vectors(caplog, tmp_path, persisted):
+    db_path = str(tmp_path / "graph.db") if persisted else ":memory:"
+    store = GraphStore(db_path)
+    await store.initialize()
+    try:
+        workspace_id = await store.create_workspace("Vector sync")
+        session_id = await store.create_session(workspace_id, "Synthetic findings")
+        host = NetworkHost.create(ip="192.0.2.10")
+        original = NetworkService.create(
+            host_ip="192.0.2.10",
+            port=443,
+            protocol="tcp",
+            service_name="https",
+            banner="Apache HTTP Server",
+        )
+        updated = NetworkService.create(
+            host_ip="192.0.2.10",
+            port=443,
+            protocol="tcp",
+            service_name="https",
+            banner="Caddy reverse proxy",
+        )
+
+        assert await store.sync_vectors_batch([original], session_id) == 1
+        if persisted:
+            await store.close()
+            store = GraphStore(db_path)
+            await store.initialize()
+
+        host_id, service_id = await store.upsert_findings_batch(session_id, [host, updated])
+        query = updated.to_semantic_text()
+        first_results = await store.semantic_search(session_id, query)
+        assert await store.upsert_findings_batch(session_id, [host, updated, updated]) == [
+            host_id,
+            service_id,
+            service_id,
+        ]
+        repeated_results = await store.semantic_search(session_id, query)
+
+        assert "UNIQUE constraint failed" not in caplog.text
+        for results in (first_results, repeated_results):
+            assert [row["id"] for row in results] == [service_id, host_id]
+            assert results[0]["similarity"] == pytest.approx(1.0)
+    finally:
+        await store.close()

@@ -1099,9 +1099,7 @@ class GraphStore:
                 node_texts.append((nid, finding.to_semantic_text()))
             except Exception:
                 pass
-        await self.vector_index.sync_node_embeddings(
-            db, node_texts, session_id=session_id, existing_node_ids=set(candidate_ids)
-        )
+        await self.vector_index.sync_node_embeddings(db, node_texts, session_id=session_id)
 
         return node_ids, unique_node_ids, parent_nodes, assoc_nodes
 
