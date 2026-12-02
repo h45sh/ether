@@ -3,6 +3,7 @@
 import json
 from typing import Any, AsyncIterator, Dict, List, Optional
 
+from ether.common.canonicalize import canonicalize_url
 from ether.registry.adapter import ToolAdapter
 from ether.schemas.base import BaseFinding
 from ether.schemas.vulnerability import AuditMisconfig, VulnerabilityFound
@@ -36,10 +37,6 @@ class NucleiAdapter(ToolAdapter):
 
         if "-jsonl" not in flag_args and "-j" not in flag_args:
             args.append("-jsonl")
-
-        # Disable interactive animations and update checks during programmatic execution
-        if "-silent" not in flag_args and "-s" not in flag_args:
-            args.append("-silent")
 
         args.extend(flag_args)
         return args
@@ -78,6 +75,9 @@ class NucleiAdapter(ToolAdapter):
 
         for item in items:
             template_id = str(item.get("template-id", "")).strip()
+            if template_id.lower() == "waf-detect":
+                # This template reports WAF signals, which do not identify the origin stack.
+                continue
             info = item.get("info", {})
             if not isinstance(info, dict):
                 info = {}
@@ -86,6 +86,8 @@ class NucleiAdapter(ToolAdapter):
             severity = str(info.get("severity", "info")).lower().strip()
             tags = [str(t).lower() for t in info.get("tags", [])]
             matched_at = str(item.get("matched-at") or item.get("host") or "").strip()
+            if matched_at.lower().startswith(("http://", "https://")):
+                matched_at = canonicalize_url(matched_at)
             host_ip = str(item.get("ip") or fallback_ip or "").strip()
             extracted = item.get("extracted-results", [])
             description = str(info.get("description", "")).strip()

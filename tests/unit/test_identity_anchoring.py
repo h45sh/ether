@@ -7,6 +7,36 @@ from ether.schemas.web import WebEndpoint
 
 
 @pytest.mark.fast
+@pytest.mark.asyncio
+async def test_web_endpoint_url_variants_share_graph_identity():
+    store = GraphStore(":memory:")
+    await store.initialize()
+    try:
+        _, session_id = await store.get_or_create_default_session()
+        endpoints = [
+            WebEndpoint.create(url="http://192.0.2.10"),
+            WebEndpoint.create(url="HTTP://192.0.2.10:80/"),
+            WebEndpoint.create(url="http://192.0.2.10//api-docs///swagger.json"),
+            WebEndpoint.create(url="http://192.0.2.10/api-docs/swagger.json"),
+        ]
+        assert [endpoint.pik["url"] for endpoint in endpoints] == [
+            "http://192.0.2.10/",
+            "http://192.0.2.10/",
+            "http://192.0.2.10/api-docs/swagger.json",
+            "http://192.0.2.10/api-docs/swagger.json",
+        ]
+
+        ids = await store.upsert_findings_batch(session_id, endpoints, action_id="web-observation")
+        assert ids[0] == ids[1]
+        assert ids[2] == ids[3]
+        assert ids[0] != ids[2]
+        nodes = await store.get_all_nodes(session_id, schema_type="web.endpoint")
+        assert {node["id"] for node in nodes} == {ids[0], ids[2]}
+    finally:
+        await store.close()
+
+
+@pytest.mark.fast
 def test_schema_anchor_hash_derivation():
     # 1. NetworkService with TLS cert
     svc_tls = NetworkService.create(

@@ -40,12 +40,15 @@ class VectorIndex:
         session_id: str = "",
         existing_node_ids: Optional[set[str]] = None,
     ) -> None:
-        """Embed and sync text representations for a list of (node_id, semantic_text) tuples."""
+        """Embed and sync text representations for a list of (node_id, semantic_text) tuples.
+
+        The legacy existing_node_ids hint is accepted for compatibility. A vector
+        can exist before its graph node, so replacement uses the vector key alone.
+        """
         if sqlite_vec is None or not node_texts:
             return
 
         engine = get_embedding_engine()
-        vector_delete_params: List[Tuple[str]] = []
         vector_params: List[Tuple[str, str, str, bytes]] = []
         seen: set[str] = set()
 
@@ -57,27 +60,13 @@ class VectorIndex:
                 vec = engine.embed_text(text)
                 serialized = sqlite_vec.serialize_float32(vec)
                 vec_id = f"{session_id}:{nid}"
-                if existing_node_ids is None or nid in existing_node_ids:
-                    vector_delete_params.append((vec_id,))
                 vector_params.append((vec_id, session_id, nid, serialized))
             except Exception as e:
                 logger.warning(f"Could not compute semantic embedding for node {nid}: {e}")
 
-        if vector_delete_params:
-            try:
-                await db.executemany(
-                    "DELETE FROM vec_findings WHERE id = ?",
-                    vector_delete_params,
-                )
-            except Exception as e:
-                logger.warning(f"Error syncing vectors to vec_findings: {e}")
-
         if vector_params:
             try:
-                await db.executemany(
-                    "INSERT INTO vec_findings(id, session_id, node_id, embedding) VALUES (?, ?, ?, ?)",
-                    vector_params,
-                )
+                await self._replace_vectors(db, vector_params)
             except Exception as e:
                 logger.warning(f"Error syncing vectors to vec_findings: {e}")
 
@@ -93,7 +82,6 @@ class VectorIndex:
             return 0
 
         engine = get_embedding_engine()
-        vector_delete_params: List[Tuple[str]] = []
         vector_params: List[Tuple[str, str, str, bytes]] = []
         seen = set()
 
@@ -107,23 +95,40 @@ class VectorIndex:
                 vec = engine.embed_text(semantic_text)
                 serialized = sqlite_vec.serialize_float32(vec)
                 vec_id = f"{session_id}:{nid}"
-                vector_delete_params.append((vec_id,))
                 vector_params.append((vec_id, session_id, nid, serialized))
             except Exception as e:
                 logger.warning(f"Could not compute semantic embedding for finding {nid}: {e}")
 
-        if not vector_params:
-            return 0
-
-        await db.executemany(
-            "DELETE FROM vec_findings WHERE id = ?",
-            vector_delete_params,
-        )
-        await db.executemany(
-            "INSERT INTO vec_findings(id, session_id, node_id, embedding) VALUES (?, ?, ?, ?)",
-            vector_params,
-        )
+        if vector_params:
+            await self._replace_vectors(db, vector_params)
         return len(vector_params)
+
+    @staticmethod
+    async def _replace_vectors(
+        db: aiosqlite.Connection, vector_params: List[Tuple[str, str, str, bytes]]
+    ) -> None:
+        # vec0 rejects INSERT OR REPLACE on an existing text primary key.
+        # Protect existing vectors when a caller treats indexing errors as best effort.
+        # Use a nested savepoint only within a caller-owned transaction.
+        nested = db.in_transaction
+        if nested:
+            await db.execute("SAVEPOINT replace_vectors")
+        try:
+            await db.executemany(
+                "DELETE FROM vec_findings WHERE id = ?",
+                [(vec_id,) for vec_id, *_ in vector_params],
+            )
+            await db.executemany(
+                "INSERT INTO vec_findings(id, session_id, node_id, embedding) VALUES (?, ?, ?, ?)",
+                vector_params,
+            )
+        except BaseException:
+            if nested:
+                await db.execute("ROLLBACK TO replace_vectors")
+            raise
+        finally:
+            if nested:
+                await db.execute("RELEASE replace_vectors")
 
     async def semantic_search(
         self,
