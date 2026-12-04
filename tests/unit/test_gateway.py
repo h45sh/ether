@@ -415,6 +415,36 @@ async def test_gateway_cidr_scope_enforcement(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_safe_gateway_checks_loopback_policy_for_stored_entities():
+    from ether.gateway.scope import EngagementScope
+
+    store = GraphStore(":memory:")
+    await store.initialize()
+    try:
+        workspace = await store.create_workspace("Scope test")
+        session = await store.create_session(workspace, "Scope test")
+        loopback_id = await store.upsert_finding(session, NetworkHost.create(ip="127.0.0.1"))
+        metadata_id = await store.upsert_finding(session, NetworkHost.create(ip="169.254.169.254"))
+        action = ActionRequest(session_id=session, tool_name="nmap", target_entity_id=loopback_id)
+        registry = get_mock_registry()
+
+        default_gateway = ActionGateway(registry, store, policy=GatePolicy.SAFE)
+        with pytest.raises(ActionValidationError, match="prohibited|loopback"):
+            await default_gateway.validate_action(action)
+
+        loopback_gateway = ActionGateway(
+            registry, store, scope=EngagementScope(allow_loopback=True), policy=GatePolicy.SAFE
+        )
+        assert await loopback_gateway.validate_action(action)
+
+        metadata_action = action.model_copy(update={"target_entity_id": metadata_id})
+        with pytest.raises(ActionValidationError, match="prohibited cloud metadata endpoint"):
+            await loopback_gateway.validate_action(metadata_action)
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
 async def test_gateway_scope_unrestricted_entity_verify_and_flags_normalization(tmp_path):
     from ether.gateway.scope import EngagementScope
     from ether.schemas.network import NetworkHost

@@ -22,6 +22,28 @@ def _get_python_files(directory: Path):
 
 
 @pytest.mark.tier0
+def test_blocked_destination_calls_pass_explicit_loopback_policy():
+    missing_policy = []
+    for py_file in _get_python_files(SRC_ROOT):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Name):
+                name = node.func.id
+            elif isinstance(node.func, ast.Attribute):
+                name = node.func.attr
+            else:
+                continue
+            if name == "is_blocked_destination" and not any(
+                kw.arg == "allow_loopback" for kw in node.keywords
+            ):
+                missing_policy.append(f"{py_file.relative_to(SRC_ROOT)}:{node.lineno}")
+
+    assert not missing_policy, f"Pass allow_loopback explicitly in {missing_policy}"
+
+
+@pytest.mark.tier0
 def test_zero_ui_imports():
     """Verify that NO files in src/ether import any UI or presentation libraries."""
     violations = []
