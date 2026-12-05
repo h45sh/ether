@@ -315,3 +315,17 @@ def test_manifest_and_adapter_execution_tier_match():
             )
 
     assert not mismatches, f"execution_tier mismatches:\n" + "\n".join(mismatches)
+
+
+@pytest.mark.tier0
+def test_no_cyguide_coupling_in_src():
+    """Ether is a standalone headless engine and must contain zero CyGuide references."""
+    src_dir = Path(__file__).resolve().parent.parent.parent / "src" / "ether"
+    offenders = []
+    for py_file in sorted(src_dir.rglob("*.py")):
+        content = py_file.read_text(encoding="utf-8")
+        for lineno, line in enumerate(content.splitlines(), start=1):
+            if "cyguide" in line.lower():
+                offenders.append(f"{py_file.relative_to(src_dir.parent.parent)}:{lineno}")
+
+    assert not offenders, "CyGuide coupling found in src/ether:\n" + "\n".join(offenders)
