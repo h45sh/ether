@@ -202,7 +202,7 @@ ether drift audit "$SESSION_ID" --baseline baseline.json --record
 
 ### Method 2: Native AI Agent MCP Server (For Claude Desktop, Cursor, & Swarms)
 
-Ether provides a built-in **Model Context Protocol (MCP)** server over standard I/O (`stdio`) or Server-Sent Events (`sse`), exposing **18 high-leverage supervisory tools** (plus MCP resources for schemas/guidance and workflow prompts): `execute_tool`, `execute_pipeline`, `query_graph`, `inspect_entity`, `get_diff`, `get_telemetry_snapshot`, `search_findings_semantic`, `abort_action`, `get_attack_path`, `get_blast_radius`, `get_crown_jewels`, `list_tools`, `get_tool_info`, `manage_session`, `verify_session_audit`, `read_action_log`, `get_deception_report`, and `audit_drift`.
+Ether provides a built-in **Model Context Protocol (MCP)** server over standard I/O (`stdio`) or Server-Sent Events (`sse`). It exposes 18 tools plus MCP resources and prompts. The CLI and MCP share finding schemas. The [CLI and MCP inventory](docs/claims.md#cli-and-mcp-inventory) maps available operations and explains where their interfaces differ.
 
 #### Zero-Friction Setup for Claude Desktop (`claude_desktop_config.json`)
 ```json
@@ -344,7 +344,7 @@ Ether is empirically validated across automated mechanical testbeds and multi-sc
 | Focus Area | Verified Mechanical Guarantee | Target Benchmark / Status |
 | :--- | :--- | :--- |
 | **Packaging & Isolation** | Clean wheel build (`uv build --wheel`), standalone execution outside repository tree, 36 discovered adapters, 18 MCP tools (`stdio`), fallback bundled wordlists. | Standalone isolation verified |
-| **CLI / MCP Symmetry** | Shared Pydantic schemas across the Headless CLI and the native Model Context Protocol (MCP) server. | Parity tracked in [docs/claims.md](docs/claims.md) |
+| **CLI / MCP Interfaces** | Shared Pydantic finding schemas with command-specific arguments and results. | [CLI and MCP inventory](docs/claims.md#cli-and-mcp-inventory) |
 | **Reactive Pipeline DAGs** | Real-time streaming tool chains (`subfinder \| nmap \| nuclei`) with asynchronous queue backpressure and non-blocking propagation. | In-memory stream propagation |
 | **Adversarial Defenses** | Active blocking of HTTP 302 redirects to cloud IMDS (`169.254.169.254`), IP evasion defense, zero leak of host secrets (`ETHER_*`, `OPENAI_*`). | Blocked under SAFE (guardrail, not a sandbox) |
 | **Graph Intelligence** | Multi-hop pivot graph exploration, crown jewels pathfinding, blast radius analysis, deterministic PIK merging. | Zero duplicated nodes |
