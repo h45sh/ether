@@ -6,7 +6,7 @@
    - *Replacement*: Construct argument vectors (`List[str]`) passed to `asyncio.create_subprocess_exec` in `src/ether/core/executor.py`.
    - *Verification*: `pytest tests/unit/test_engine_executor.py -k test_run_tool_command_args`
 2. **NEVER Pass Host Secrets to Child Subprocesses**:
-   - *Failure Mode*: Subprocesses inherit `os.environ` by default, leaking API tokens (`CYGUIDE_*`, `OPENAI_*`, `ANTHROPIC_*`, `AWS_*`, `GITHUB_*`, `VAULT_TOKEN`) to untrusted scripts.
+   - *Failure Mode*: Subprocesses inherit `os.environ` by default, leaking API tokens (`OPENAI_*`, `ANTHROPIC_*`, `AWS_*`, `GITHUB_*`, `VAULT_TOKEN`) to untrusted scripts.
    - *Replacement*: Filter environment dictionaries through `sanitize_subprocess_env()` in `src/ether/core/executor.py`.
    - *Verification*: `pytest tests/unit/test_engine_executor.py -k test_sanitize_subprocess_env`
 3. **NEVER Trust Untrusted Scanner Output in LLM Prompts or Expose Raw Tokens**:
@@ -21,7 +21,7 @@
 ## 2. Headless Architecture & UI Anti-Patterns
 1. **NEVER Import Textual, Curses, or Presentation Libraries in `src/ether/`**:
    - *Failure Mode*: Violates strict headless core invariant; breaks downstream consumption by headless daemons and AI agents.
-   - *Replacement*: Keep Ether strictly as a headless runtime engine for security tools. All presentation code lives in consumer applications (like CyGuide).
+   - *Replacement*: Keep Ether strictly as a headless runtime engine for security tools. All presentation code lives in consumer applications.
    - *Verification*: `pytest tests/unit/test_architecture.py -k test_no_textual_imports`
 
 ## 3. Storage & Engine Anti-Patterns

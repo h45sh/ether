@@ -7,6 +7,7 @@ Mechanically enforces invariants:
 """
 
 import ast
+import re
 import tomllib
 from pathlib import Path
 
@@ -318,14 +319,26 @@ def test_manifest_and_adapter_execution_tier_match():
 
 
 @pytest.mark.tier0
-def test_no_cyguide_coupling_in_src():
-    """Ether is a standalone headless engine and must contain zero CyGuide references."""
-    src_dir = Path(__file__).resolve().parent.parent.parent / "src" / "ether"
-    offenders = []
-    for py_file in sorted(src_dir.rglob("*.py")):
-        content = py_file.read_text(encoding="utf-8")
-        for lineno, line in enumerate(content.splitlines(), start=1):
-            if "cyguide" in line.lower():
-                offenders.append(f"{py_file.relative_to(src_dir.parent.parent)}:{lineno}")
+def test_no_retired_host_references():
+    """Keep the standalone runtime and its operational documentation decoupled."""
+    legacy = re.compile(r"cy[ _-]?guide|\bcyg\b", re.IGNORECASE)
+    repo_root = Path(__file__).resolve().parents[2]
+    paths = [repo_root / name for name in ("AGENTS.md", "ROADMAP.md")]
+    for directory, pattern in (
+        ("src/ether", "*.py"),
+        ("docs", "*.md"),
+        (".agents/knowledge", "*.md"),
+        (".agents/skills", "*.md"),
+    ):
+        paths.extend((repo_root / directory).rglob(pattern))
 
-    assert not offenders, "CyGuide coupling found in src/ether:\n" + "\n".join(offenders)
+    offenders = []
+    for path in paths:
+        relative = path.relative_to(repo_root)
+        if legacy.search(str(relative)):
+            offenders.append(str(relative))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if legacy.search(line):
+                offenders.append(f"{relative}:{number}")
+
+    assert not offenders, "Retired host references:\n" + "\n".join(sorted(offenders))

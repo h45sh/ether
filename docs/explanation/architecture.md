@@ -15,7 +15,7 @@ Ether solves this through a **"Smart Adapter / Simple Core"** architecture:
 │                   APPLICATIONS & AGENTS (Consumers)                    │
 │                                                                        │
 │  [Autonomous AI Agents]        [Power Red-Teams]     [Pedagogical TUIs]│
-│    (Cursor, Claude, MCP)          (Workstation)         (CyGuide)      │
+│    (Cursor, Claude, MCP)          (Workstation)         (Learning UI)     │
 └────────────┬────────────────────────────┬───────────────────────┬──────┘
              │                            │                       │
              ▼                            ▼                       ▼

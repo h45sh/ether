@@ -627,7 +627,7 @@ Directly addressing the 14 architectural, cryptographic, and operational risks i
   - Split `src/ether/mcp/server.py` (926 lines) into domain modules (`tools_exec.py`, `tools_graph.py`, `tools_intel.py`, `resources.py`, `prompts.py`) with a centralized operation-to-tool RBAC registry.
   - Decompose `src/ether/core/session.py` (1,128 lines) and `src/ether/gateway/preflight.py` (852 lines), moving `INSTALLATION_HINTS` and target guidance metadata out of `preflight.py` into tool manifests (`manifest.toml`) / `ether.registry.catalog`.
 - [ ] **Purge Legacy Coupling & Ad-Hoc Patterns (Tier 0 Invariants):**
-  - Remove all `cyguide` references (`gate.py` `sys.modules` lookups, `executor.py` `CYGUIDE_` prefix, `AGENTS.md`, `docs/`) and enforce a Tier 0 AST/grep ban.
+  - Remove host-specific module lookups and environment handling from the runtime and enforce a Tier 0 regression check.
   - Replace mutable module globals (`_lhost_cache` in `gateway/network.py`, `_default_engine` in `common/embeddings.py`, `sys.modules` backdoors in `gate.py`) with explicit dependency injection via an `EtherRuntime` container so multiple isolated engine instances run concurrently in-process.
   - Eliminate sync-async bridging hacks (`asyncio.run()` + `ThreadPoolExecutor` in `preflight.py` and `router.py`); run pure `asyncio` from a single `asyncio.run()` at CLI `main()`.
   - Eliminate silent exception swallowing (`except Exception: pass` / `return None` across `services/execution.py`, `mcp/security.py`, `registry/registry.py`, `common/forensic_log.py`, `common/session_sealer.py`, `cli/commands/graph.py`, `gateway/network.py`, `common/secure_memory.py`, `graph/write_queue.py`), enforcing narrow exception types and Ruff `BLE001`/`S110` + Tier 0 AST checks.

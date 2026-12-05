@@ -62,7 +62,7 @@ snapshot; at 50k it does not complete. Until that changes, "data-intensive" and
 - The S7 benchmark fails on a deliberate regression.
 - Token ROI is measured on real `nmap -sV` and `nuclei` runs.
 - The wheel installs beside a conflicting `tools` package.
-- No CyGuide coupling remains in `src/ether`.
+- The runtime in `src/ether` is independent of host applications.
 
 **Track:** [#24](https://github.com/h45sh/ether/issues/24)
 

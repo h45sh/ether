@@ -12,7 +12,7 @@
 
 ## 2. Process & Environment Isolation
 - **Subprocess Env Sanitization**: `sanitize_subprocess_env()` in `src/ether/core/executor.py` strips sensitive environment variables:
-  - Repository / Provider keys: `CYGUIDE_*`, `ETHER_*`, `OPENAI_*`, `ANTHROPIC_*`, `GEMINI_*`, `GROQ_*`
+  - Repository / Provider keys: `ETHER_*`, `OPENAI_*`, `ANTHROPIC_*`, `GEMINI_*`, `GROQ_*`
   - Cloud credentials: `AWS_*`, `GITHUB_*`, `GITLAB_*`
   - SSH authorization: `SSH_AUTH_SOCK`, `SSH_AGENT_PID`
   - Vault / secret tokens: `VAULT_TOKEN`

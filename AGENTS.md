@@ -64,7 +64,7 @@ Ether strictly adheres to John Ousterhout’s philosophy of software design (**D
    - Explicitly yield control to the asyncio event loop in tight streaming loops:
      - `await asyncio.sleep(0.01)` inside process stream reader loops.
 4. **Environment Secret Scrubbing:**
-   - Always scrub child process environments with `sanitize_subprocess_env()`: strip `ETHER_*`, `CYGUIDE_*`, `OPENAI_*`, `ANTHROPIC_*`, `GROQ_*`, `DEEPSEEK_*`, `AWS_*`, `GITHUB_*`, `VAULT_TOKEN`, and SSH keys. Child tools must never inherit host secrets.
+   - Always scrub child process environments with `sanitize_subprocess_env()`: strip `ETHER_*`, `OPENAI_*`, `ANTHROPIC_*`, `GROQ_*`, `DEEPSEEK_*`, `AWS_*`, `GITHUB_*`, `VAULT_TOKEN`, and SSH keys. Child tools must never inherit host secrets.
 
 ---
 
@@ -80,7 +80,7 @@ class GatePolicy(str, Enum):
     )
 ```
 
-1. **Under `GatePolicy.SAFE` (Default for public/educational consumers like CyGuide):**
+1. **Under `GatePolicy.SAFE` (Default for public and educational consumers):**
    - Strictly blocks cloud metadata targets (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `metadata.google.internal`).
    - Validates targets against authorized engagement CIDR scopes.
    - Disallows arbitrary autonomous shell commands (`!` prefix reserved for authenticated manual users).
@@ -118,7 +118,7 @@ Ether adheres to the **"Review Proof, Not Code"** engineering model:
 2. **Universal Adapter Fuzzing:**
    - Every tool adapter is tested against 4 adversarial streams (broken ANSI codes, 20,000-token strings, truncated JSON, and null bytes) in `tests/unit/test_parsers/test_fuzz_all_adapters.py`.
 3. **Hermetic Test Isolation:**
-   - Tests must never touch `~/.ether` or `~/.cyguide`. Always use `GraphStore(":memory:")` or temporary isolated fixture directories.
+   - Tests must never touch `~/.ether`. Always use `GraphStore(":memory:")` or temporary isolated fixture directories.
 4. **Execution Matrix:**
    - `pytest -m tier0`: AST invariants, mathematical properties (<2s).
    - `pytest -m fast`: Fast in-memory process, graph, and gateway tests (<5s).
