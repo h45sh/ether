@@ -66,6 +66,20 @@ Measures LLM context efficiency and data volume reduction achieved by Ether's di
 | **Raw Terminal Stream** | Uncapped raw text | Context window saturation, prompt injection vulnerability |
 | **Ether Set-Theoretic Diff ($\Delta = S_{t+1} \setminus S_t$)** | Unchanged state is not resent | Diff payload is measured per run; token savings are a target, not a claim (see [claims](../claims.md)) |
 
+### S7 graph delta payload gate
+
+Run `uv run pytest -q -rP tests/benchmarks/test_s7_diff_payload.py` from the repository root.
+CI runs this benchmark on pull requests to `dev` and `main`.
+
+The fixture loads 32 synthetic finding nodes into an in-memory graph, updates one node, and adds
+another. It compares the UTF-8 byte size of the complete action diff with a compact JSON snapshot
+of all 33 nodes using the same finding fields. The diff must contain both changes and be at least
+80% smaller than the snapshot. The negative control sends the full snapshot and must fail the
+same threshold at 0% reduction.
+
+This measures incremental graph payload size on a fixed workload. Raw tool output and token
+savings are tracked separately in [the claims ledger](../claims.md).
+
 ---
 
 ## 6. Cold-Start Import Speeds & Packaging
