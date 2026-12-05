@@ -55,19 +55,12 @@ wheel = wheels[0]
 with zipfile.ZipFile(wheel, 'r') as z:
     names = set(z.namelist())
 
-prefix = 'ether/assets/wordlists/'
+bundle = 'ether/_bundled_tools'
 required_assets = [
-    prefix + 'common_dirs.txt.gz',
-    prefix + 'subdomains_500.txt.gz',
-    prefix + 'common_params.txt.gz',
-    prefix + 'common_passwords.txt.gz',
-    prefix + 'common_usernames.txt.gz',
-    prefix + 'minimal.txt',
-    'tools/nmap/manifest.toml',
-    'tools/nuclei/manifest.toml',
-    'tools/ffuf/manifest.toml',
-    'tools/http_probe/manifest.toml',
-    'tools/dnspython/manifest.toml',
+    'ether/assets/wordlists/minimal.txt',
+    f'{bundle}/bundle_lock.json',
+    *[f'{bundle}/{tool}/manifest.toml'
+      for tool in ('nmap', 'nuclei', 'ffuf', 'http_probe', 'dnspython')],
 ]
 
 missing = [w for w in required_assets if w not in names]

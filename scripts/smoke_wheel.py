@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -36,6 +37,7 @@ def main() -> None:
     decoy = Path.cwd() / "decoy"
     (decoy / "tools").mkdir(parents=True)
     (decoy / "tools" / "__init__.py").write_text("raise AssertionError('shadow tools imported')\n")
+    sys.path.insert(0, str(decoy))
     home = Path.cwd() / "home"
     home.mkdir()
     env = {
@@ -63,8 +65,27 @@ def main() -> None:
     registry = ToolRegistry()
     registry.load_tools()
     assert registry.tools_dir == bundle
-    assert registry.get_tool("dnspython")["adapter"] is not None
+    expected = set(json.loads(lock.read_text(encoding="utf-8"))["adapters"])
+    assert set(registry.list_tools()) == expected
+    for name in sorted(expected):
+        entry = registry.get_tool(name)
+        assert entry is not None and entry["adapter"] is not None, (name, registry.load_errors)
     assert importlib.util.find_spec("ether._bundled_tools.dnspython.cli") is not None
+
+    doctor = subprocess.run(
+        [cli, "--json", "doctor"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=strict_env,
+        timeout=20,
+    )
+    diagnosed = {
+        check["details"]["tool"]
+        for check in json.loads(doctor.stdout)["checks"]
+        if check["category"] == "Tools"
+    }
+    assert diagnosed == expected
 
     missing = lock.with_suffix(".missing")
     lock.rename(missing)

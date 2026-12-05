@@ -1,5 +1,7 @@
 """Unit tests for Reactive Pipeline DAG Engine (Ticket 09)."""
 
+from unittest.mock import patch
+
 import pytest
 import pytest_asyncio
 
@@ -131,7 +133,7 @@ async def test_cli_pipeline_run(tmp_path, monkeypatch, capsys):
 
     from ether.cli.commands.pipeline import handle_pipeline_run
     from ether.cli.context import CliContext
-    from ether.gateway.gate import GatePolicy
+    from ether.gateway.gate import ActionGateway, GatePolicy
 
     db_file = str(tmp_path / "test.db")
     ctx = CliContext(
@@ -155,7 +157,14 @@ async def test_cli_pipeline_run(tmp_path, monkeypatch, capsys):
         sess_id = await store.create_session(ws_id, "cli-session")
 
     args = Namespace(expression="mock_recon | mock_port", session=sess_id)
-    code = await handle_pipeline_run(args, ctx)
+    with (
+        patch("ether.cli.context.ToolRegistry", wraps=ToolRegistry) as registry_factory,
+        patch("ether.cli.commands.pipeline.ActionGateway", wraps=ActionGateway) as gateway_factory,
+    ):
+        code = await handle_pipeline_run(args, ctx)
+
+    assert registry_factory.call_args.kwargs["settings"] is ctx.settings
+    assert gateway_factory.call_args.kwargs["settings"] is ctx.settings
     assert code == 0
     captured = capsys.readouterr()
     assert '"count": 3' in captured.out
