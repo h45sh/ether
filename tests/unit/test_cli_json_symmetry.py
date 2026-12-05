@@ -1,7 +1,6 @@
 """Unit tests verifying universal CLI -j/--json symmetry, un-truncated 64-char node IDs, and stderr isolation."""
 
 import json
-import os
 import sys
 from io import StringIO
 from unittest.mock import patch
@@ -17,6 +16,7 @@ from ether.cli.router import build_parser, main, normalize_cli_args
 from ether.common.forensic_log import ForensicLogManager
 from ether.gateway.gate import GatePolicy
 from ether.graph.store import GraphStore
+from ether.registry.adapter import clear_binary_cache
 from ether.schemas.network import NetworkHost
 
 
@@ -45,7 +45,7 @@ def test_cli_read_commands_accept_session_and_global_options_on_either_side(
 @pytest.mark.fast
 @pytest.mark.parametrize("json_first", [False, True])
 def test_cli_run_keeps_stubbed_nuclei_diagnostics_in_audit_log(
-    tmp_path, monkeypatch, capsys, json_first
+    tmp_path, monkeypatch, request, capsys, json_first
 ):
     binary = tmp_path / "nuclei"
     binary.write_text(
@@ -56,7 +56,10 @@ def test_cli_run_keeps_stubbed_nuclei_diagnostics_in_audit_log(
         encoding="utf-8",
     )
     binary.chmod(0o700)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    # A previous test may have cached a result from the host PATH.
+    clear_binary_cache()
+    request.addfinalizer(clear_binary_cache)
     options = ["--data-dir", str(tmp_path), "--db", ":memory:"]
     command = ["run", "nuclei", "http://192.0.2.1/"]
     args = [*options, "-j", *command] if json_first else [*command, *options, "--json"]
