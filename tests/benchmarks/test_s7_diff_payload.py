@@ -12,15 +12,29 @@ MIN_REDUCTION_PERCENT = 80
 NODE_FIELDS = ("id", "schema_type", "pik", "data", "status")
 
 
-def require_payload_reduction(full_state: dict, candidate: dict) -> None:
-    full_bytes = len(json.dumps(full_state, separators=(",", ":")).encode("utf-8"))
-    candidate_bytes = len(json.dumps(candidate, separators=(",", ":")).encode("utf-8"))
-    reduction = 100 * (full_bytes - candidate_bytes) / full_bytes
-    result = f"S7 reduction: {reduction:.1f}% ({full_bytes:,} B → {candidate_bytes:,} B)"
+def compact_json_size(payload: dict) -> int:
+    return len(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+
+
+def require_payload_reduction(baseline_bytes: int, candidate_bytes: int) -> None:
+    reduction = 100 * (baseline_bytes - candidate_bytes) / baseline_bytes
+    result = f"S7 reduction: {reduction:.1f}% ({baseline_bytes:,} B → {candidate_bytes:,} B)"
     assert reduction >= MIN_REDUCTION_PERCENT, (
         f"{result}; expected at least {MIN_REDUCTION_PERCENT}%"
     )
     print(result)
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize(
+    ("baseline_bytes", "candidate_bytes"),
+    [(36, 1801), (36, 1877), (1000, 201)],
+    ids=["archived-run-4", "archived-run-6", "just-below-budget"],
+)
+def test_s7_rejects_candidates_that_miss_the_reduction_target(baseline_bytes, candidate_bytes):
+    with pytest.raises(AssertionError, match=r"expected at least 80%") as error:
+        require_payload_reduction(baseline_bytes, candidate_bytes)
+    assert f"({baseline_bytes:,} B → {candidate_bytes:,} B)" in str(error.value)
 
 
 @pytest.mark.benchmark
@@ -61,8 +75,9 @@ async def test_s7_diff_payload_reduction():
         "nodes": [{field: node[field] for field in NODE_FIELDS} for node in nodes],
         "edges": edges,
     }
-    require_payload_reduction(full_state, diff)
+    snapshot_bytes = compact_json_size(full_state)
+    require_payload_reduction(snapshot_bytes, compact_json_size(diff))
 
     # A regression that resends every node must fail the same budget check.
     with pytest.raises(AssertionError, match=r"S7 reduction: 0\.0%"):
-        require_payload_reduction(full_state, full_state)
+        require_payload_reduction(snapshot_bytes, snapshot_bytes)
