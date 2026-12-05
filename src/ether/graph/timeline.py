@@ -163,6 +163,35 @@ class ActionTimelineRepository:
             rows = await cursor.fetchall()
             return [dict(r) for r in rows]
 
+    async def query_recent_actions(self, session_id: str, limit: int) -> List[Dict[str, Any]]:
+        """Return recent visible action statuses without raw output.
+
+        Older completion records may carry an error instead of an explicit status.
+        """
+        async with self.store.get_read_conn() as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """SELECT id, timestamp,
+                          json_extract(action_payload, '$.action_id') AS action_id,
+                          json_extract(action_payload, '$.tool_name') AS tool_name,
+                          CASE WHEN json_valid(result_payload) THEN
+                            COALESCE(NULLIF(json_extract(result_payload, '$.status'), ''),
+                              CASE WHEN NULLIF(json_extract(result_payload, '$.error'), '') IS NULL
+                                   THEN 'completed' ELSE 'failed' END)
+                            ELSE 'completed'
+                          END AS status
+                   FROM event_log
+                   WHERE session_id = ? AND (closed IS NULL OR closed = 0)
+                     AND schema_type = ?
+                     AND CASE WHEN json_valid(action_payload) THEN
+                           json_type(action_payload, '$.action_id') = 'text'
+                           AND json_type(action_payload, '$.tool_name') = 'text'
+                         ELSE 0 END
+                   ORDER BY timestamp DESC, id DESC LIMIT ?""",
+                (session_id, "system.event", max(0, limit)),
+            )
+            return [dict(row) for row in await cursor.fetchall()]
+
     async def replay_session_history(self, session_id: str) -> List[Dict[str, Any]]:
         """Replay session timeline history into a normalized, structured event sequence."""
         raw_events = await self.get_event_log(session_id)
