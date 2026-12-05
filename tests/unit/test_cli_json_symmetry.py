@@ -1,6 +1,7 @@
 """Unit tests verifying universal CLI -j/--json symmetry, un-truncated 64-char node IDs, and stderr isolation."""
 
 import json
+import sys
 from io import StringIO
 from unittest.mock import patch
 
@@ -11,10 +12,76 @@ from ether.cli.commands.session import handle_session_create, handle_session_lis
 from ether.cli.commands.telemetry import handle_telemetry_health
 from ether.cli.context import CliContext
 from ether.cli.formatters import print_error
-from ether.cli.router import build_parser, normalize_cli_args
+from ether.cli.router import build_parser, main, normalize_cli_args
+from ether.common.forensic_log import ForensicLogManager
 from ether.gateway.gate import GatePolicy
 from ether.graph.store import GraphStore
+from ether.registry.adapter import clear_binary_cache
 from ether.schemas.network import NetworkHost
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "command",
+    [("ps",), ("report",), ("graph", "list-nodes"), ("graph", "tree"), ("session", "verify-audit")],
+)
+def test_cli_read_commands_accept_session_and_global_options_on_either_side(
+    tmp_path, capsys, command
+):
+    opts = ["--data-dir", str(tmp_path), "--db", ":memory:", "-j", "-s", "selected"]
+    assert main([*command, *opts]) == 0
+    expected = json.loads(capsys.readouterr().out)
+    if isinstance(expected, dict):
+        assert expected["session_id"] == "selected"
+    assert main([*opts, *command]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    assert main([*opts[:-2], "--session=selected", *command]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    if len(command) == 2:
+        assert main([command[0], *opts, command[1]]) == 0
+        assert json.loads(capsys.readouterr().out) == expected
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("json_first", [False, True])
+def test_cli_run_keeps_stubbed_nuclei_diagnostics_in_audit_log(
+    tmp_path, monkeypatch, request, capsys, json_first
+):
+    binary = tmp_path / "nuclei"
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        'sys.stdout.write("<fixture>inert output</fixture>\\n")\n'
+        'sys.stderr.write("fixture progress\\rfixture diagnostics\\n")\n',
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    # A previous test may have cached a result from the host PATH.
+    clear_binary_cache()
+    request.addfinalizer(clear_binary_cache)
+    options = ["--data-dir", str(tmp_path), "--db", ":memory:"]
+    command = ["run", "nuclei", "http://192.0.2.1/"]
+    args = [*options, "-j", *command] if json_first else [*command, *options, "--json"]
+
+    assert main(args) == 0
+    streams = capsys.readouterr()
+    result = json.loads(streams.out)
+    assert result["status"] == "completed"
+    assert "Dispatching" in streams.err
+    assert "<fixture>inert output</fixture>" in streams.err
+    assert "fixture diagnostics" in streams.err
+    log = ForensicLogManager.read_action_log(
+        result["action_id"], session_id=result["session_id"], data_dir=str(tmp_path)
+    )
+    assert log is not None
+    assert "<fixture>inert output</fixture>" in log
+    assert "fixture diagnostics" in log
+
+    assert main([*options, "-j", "session", "verify-audit", result["session_id"]]) == 0
+    audit = json.loads(capsys.readouterr().out)
+    assert audit["status"] == "valid"
+    assert [row["action_id"] for row in audit["entries"]] == [result["action_id"]]
 
 
 @pytest.mark.fast

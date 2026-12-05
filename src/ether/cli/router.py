@@ -52,6 +52,9 @@ from ether.cli.context import (
 )
 from ether.cli.formatters import print_error
 
+_SESSION_OPTIONS = ("-s", "--session-id", "--session")
+_GLOBAL_VALUE_OPTIONS = {"--data-dir", "--db", "--tools", "--policy", "--config"}
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Construct the Ether CLI argument parser with noun-verb subcommands."""
@@ -337,6 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
     tree_p.add_argument(
         "session_id", nargs="?", default=None, help="Session ID (defaults to active session)"
     )
+    tree_p.add_argument(*_SESSION_OPTIONS, dest="session_id_opt", help="Session ID")
     tree_p.add_argument("--include-stale", action="store_true", help="Include decayed stale nodes")
     tree_p.add_argument(
         "--unmask", action="store_true", help="Display sensitive credential attributes in plaintext"
@@ -552,7 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
     ps_p.add_argument(
         "session_id", nargs="?", default=None, help="Session ID (defaults to active session)"
     )
-    ps_p.add_argument("-s", "--session-id", dest="session_id_opt", default=None, help="Session ID")
+    ps_p.add_argument(*_SESSION_OPTIONS, dest="session_id_opt", help="Session ID")
     ps_p.add_argument("--limit", type=int, default=25, help="Maximum actions to list (default: 25)")
 
     kill_p = subparsers.add_parser(
@@ -571,9 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
     report_p.add_argument(
         "session_id", nargs="?", default=None, help="Session ID (defaults to active session)"
     )
-    report_p.add_argument(
-        "-s", "--session-id", dest="session_id_opt", default=None, help="Session ID"
-    )
+    report_p.add_argument(*_SESSION_OPTIONS, dest="session_id_opt", help="Session ID")
     report_p.add_argument(
         "--format", choices=["md", "json"], default="md", help="Report format (default: md)"
     )
@@ -600,6 +602,22 @@ def _run_coroutine(coro):
     return asyncio.run(coro)
 
 
+def _split_leading_options(argv: List[str]) -> tuple[List[str], List[str], List[str]]:
+    """Split leading options from the command, retaining option/value pairs."""
+    global_options: List[str] = []
+    session_options: List[str] = []
+    index = 0
+    while index < len(argv) and argv[index].startswith("-") and argv[index] != "--":
+        option, equals, _ = argv[index].partition("=")
+        width = 1
+        if not equals and (option in _GLOBAL_VALUE_OPTIONS or option in _SESSION_OPTIONS):
+            width = 2
+        destination = session_options if option in _SESSION_OPTIONS else global_options
+        destination.extend(argv[index : index + width])
+        index += width
+    return global_options, session_options, argv[index:]
+
+
 def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
     """Pre-normalize CLI argument vector for 100% positional and keyword parameter symmetry."""
     if argv is None:
@@ -609,6 +627,23 @@ def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
 
     if not argv:
         return argv
+
+    root_options, root_session, command = _split_leading_options(argv)
+    if command and command[0] in ("ps", "report"):
+        return root_options + command[:1] + root_session + command[1:]
+    if command and command[0] in ("graph", "session"):
+        group_options, group_session, action = _split_leading_options(command[1:])
+        if (command[0], action[0] if action else None) in (
+            ("graph", "list-nodes"),
+            ("graph", "tree"),
+            ("session", "verify-audit"),
+        ):
+            argv = (
+                root_options
+                + command[:1]
+                + action[:1]
+                + (group_options + root_session + group_session + action[1:])
+            )
 
     subcmd_idx = -1
     subcommands = {
@@ -630,7 +665,7 @@ def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
         if arg in subcommands:
             subcmd_idx = i
             break
-        if arg in ("--data-dir", "--db", "--tools", "--policy"):
+        if arg in _GLOBAL_VALUE_OPTIONS:
             i += 2
             continue
         i += 1

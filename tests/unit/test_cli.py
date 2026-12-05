@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import aiosqlite
 import pytest
@@ -11,6 +12,8 @@ from ether.cli.router import main
 from ether.graph.store import GraphStore
 from ether.schemas.credential import CredentialFound
 from ether.schemas.network import NetworkHost, NetworkService
+from ether.schemas.power import ActionRequest
+from ether.schemas.web import WebEndpoint, WebVulnerability
 
 
 @pytest.mark.asyncio
@@ -126,6 +129,87 @@ async def test_cli_graph_views_preserve_filters_masking_and_formats(tmp_path, ca
     assert "- **Status:** `active`" in report_md
     assert "## credential.found (1)" in report_md
     assert "network.service" not in report_md
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+async def test_cli_ps_lists_recent_actions_before_applying_limit(tmp_path, capsys):
+    db_path = str(tmp_path / "graph.db")
+    store = GraphStore(db_path)
+    await store.initialize()
+    try:
+        _, session_id = await store.get_or_create_default_session()
+        old_action = ActionRequest(session_id=UUID(session_id), tool_name="old-tool")
+        new_action = ActionRequest(session_id=UUID(session_id), tool_name="diagnostic-tool")
+        await store.append_event(session_id, old_action, {"status": "running"}, "Old action")
+        await store.append_event(
+            session_id, new_action, {"error": "fixture error", "output": "raw output"}, "New action"
+        )
+        await store.upsert_finding(
+            session_id, NetworkHost.create(ip="192.0.2.1"), action_id=str(new_action.action_id)
+        )
+    finally:
+        await store.close()
+
+    argv = ["ps", "-s", session_id, "--data-dir", str(tmp_path), "--db", db_path, "--limit", "1"]
+    assert main(argv) == EXIT_SUCCESS
+    table = capsys.readouterr().out
+    assert str(new_action.action_id) in table
+    assert "diagnostic-tool" in table and "failed" in table
+    assert "old-tool" not in table
+
+    assert main([*argv, "--json"]) == EXIT_SUCCESS
+    result = json.loads(capsys.readouterr().out)
+    assert result["session_id"] == session_id
+    assert result["total"] == 1
+    [action] = result["actions"]
+    assert action["action_id"] == str(new_action.action_id)
+    assert action["tool_name"] == "diagnostic-tool"
+    assert action["status"] == "failed"
+    assert "raw output" not in json.dumps(action)
+
+
+@pytest.mark.asyncio
+@pytest.mark.fast
+async def test_cli_markdown_report_includes_finding_details_and_edges(tmp_path, capsys):
+    db_path = str(tmp_path / "graph.db")
+    store = GraphStore(db_path)
+    await store.initialize()
+    try:
+        _, session_id = await store.get_or_create_default_session()
+        url = "https://example.test/"
+        endpoint_id = await store.upsert_finding(
+            session_id, WebEndpoint.create(url, status_code=200, banner="Example server <local>")
+        )
+        finding_id = await store.upsert_finding(
+            session_id,
+            WebVulnerability.create(url, "sample", title="Fixture finding", severity="low"),
+        )
+    finally:
+        await store.close()
+
+    assert (
+        main(
+            [
+                "report",
+                "-s",
+                session_id,
+                "--data-dir",
+                str(tmp_path),
+                "--db",
+                db_path,
+                "--format",
+                "md",
+            ]
+        )
+        == EXIT_SUCCESS
+    )
+    report = capsys.readouterr().out
+    assert "**Title:** Fixture finding" in report
+    assert "**Severity:** low" in report
+    assert "**Banner:** Example server &lt;local&gt;" in report
+    assert "**Status code:** 200" in report
+    assert f"`{endpoint_id[:12]}` → `{finding_id[:12]}` (has\\_web\\_vuln)" in report
 
 
 def test_cli_help(capsys):

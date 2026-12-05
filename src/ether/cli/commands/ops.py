@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections import Counter
+from html import escape
 from typing import Any, Dict, List
 
 from ether import paths
@@ -76,37 +78,23 @@ async def handle_ps(args: Any, context: CliContext) -> int:
     limit = int(getattr(args, "limit", 25))
 
     async with context.open_session(args) as (store, session_id):
-        events = await store.timeline.query_timeline(session_id, limit=limit)
+        actions = await store.timeline.query_recent_actions(session_id, limit)
 
     if context.is_json:
-        print_json({"session_id": session_id, "total": len(events), "actions": events})
+        print_json({"session_id": session_id, "total": len(actions), "actions": actions})
         return EXIT_SUCCESS
 
-    if not events:
+    if not actions:
         print(f"No recorded actions for session '{session_id}'.")
         return EXIT_SUCCESS
 
-    headers = ["EVENT ID", "ACTION ID", "TOOL", "STATUS", "TIMESTAMP"]
-    rows = []
-    for e in events:
-        try:
-            act = json.loads(e.get("action_payload") or "{}")
-        except Exception:
-            act = {}
-        try:
-            res = json.loads(e.get("result_payload") or "{}")
-        except Exception:
-            res = {}
-        rows.append(
-            [
-                str(e.get("id", "")),
-                str(act.get("action_id", ""))[:12],
-                str(act.get("tool_name", "")),
-                str(res.get("status", e.get("schema_type", ""))),
-                str(e.get("timestamp", ""))[:19],
-            ]
-        )
-    print_table(headers, rows)
+    print_table(
+        ["ACTION ID", "TOOL", "STATUS", "TIMESTAMP"],
+        [
+            [action["action_id"], action["tool_name"], action["status"], action["timestamp"]]
+            for action in actions
+        ],
+    )
     return EXIT_SUCCESS
 
 
@@ -125,6 +113,10 @@ async def handle_kill(args: Any, context: CliContext) -> int:
     else:
         print(f"[+] Marked action '{action_id}' closed/aborted in session '{session_id}'.")
     return EXIT_SUCCESS
+
+
+def _markdown_text(value: Any) -> str:
+    return re.sub(r"([\\`*_\[\]])", r"\\\1", escape(" ".join(str(value).splitlines())))
 
 
 async def handle_report(args: Any, context: CliContext) -> int:
@@ -187,6 +179,24 @@ async def handle_report(args: Any, context: CliContext) -> int:
                     else str(pik)
                 )
                 lines.append(f"- `{item.get('id', '')[:12]}` — {pik_str}")
+                data = item.get("data", {})
+                for field, label in (
+                    ("title", "Title"),
+                    ("severity", "Severity"),
+                    ("banner", "Banner"),
+                    ("status_code", "Status code"),
+                ):
+                    value = data.get(field)
+                    if value is not None and value != "":
+                        lines.append(f"  - **{label}:** {_markdown_text(value)}")
+            lines.append("")
+        if edges:
+            lines.append("## Edges")
+            for edge in edges:
+                source_id = edge["source_id"][:12]
+                target_id = edge["target_id"][:12]
+                relation = _markdown_text(edge["relation_type"])
+                lines.append(f"- `{source_id}` → `{target_id}` ({relation})")
             lines.append("")
         rendered = "\n".join(lines)
 
