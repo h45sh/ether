@@ -171,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override execution timeout in seconds (default: settings.execution.default_timeout_sec)",
     )
     run_parser.add_argument(
-        "-s", "--session-id", dest="session_id", help="Session ID to record findings into"
+        *_SESSION_OPTIONS, dest="session_id", help="Session ID to record findings into"
     )
 
     # 4. session
@@ -262,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
         "import", parents=[common_options], help="Import findings from JSON or encrypted archive"
     )
     import_p.add_argument("input", help="Path to input JSON or encrypted archive (.enc)")
-    import_p.add_argument("-s", "--session-id", dest="session_id", help="Target session ID")
+    import_p.add_argument(*_SESSION_OPTIONS, dest="session_id", help="Target session ID")
     import_p.add_argument("--passphrase", dest="passphrase", help="Decryption passphrase")
 
     search_p = graph_subs.add_parser(
@@ -618,6 +618,40 @@ def _split_leading_options(argv: List[str]) -> tuple[List[str], List[str], List[
     return global_options, session_options, argv[index:]
 
 
+def _normalize_graph_export_args(argv: List[str]) -> List[str]:
+    """Convert the legacy positional export path without moving values away from options."""
+    options: List[str] = []
+    positionals: List[str] = []
+    session_id = None
+    has_output_option = False
+    value_options = _GLOBAL_VALUE_OPTIONS | {"-o", "--output", "--passphrase"}
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        name, equals, value = token.partition("=")
+        if token == "--":
+            positionals.extend(argv[index + 1 :])
+            break
+        if name in _SESSION_OPTIONS and (equals or index + 1 < len(argv)):
+            session_id = value if equals else argv[index + 1]
+            index += 1 if equals else 2
+            continue
+        if token.startswith("-"):
+            width = 2 if not equals and name in value_options else 1
+            options.extend(argv[index : index + width])
+            has_output_option |= name in ("-o", "--output")
+            index += width
+        else:
+            positionals.append(token)
+            index += 1
+
+    if session_id:
+        positionals.insert(0, session_id)
+    if len(positionals) == 2 and not has_output_option:
+        options.append(f"--output={positionals.pop()}")
+    return options + ["--"] + positionals if positionals else options
+
+
 def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
     """Pre-normalize CLI argument vector for 100% positional and keyword parameter symmetry."""
     if argv is None:
@@ -631,18 +665,19 @@ def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
     root_options, root_session, command = _split_leading_options(argv)
     if command and command[0] in ("ps", "report"):
         return root_options + command[:1] + root_session + command[1:]
+    if command and command[0] == "run":
+        argv = root_options + command[:1] + root_session + command[1:]
     if command and command[0] in ("graph", "session"):
         group_options, group_session, action = _split_leading_options(command[1:])
-        if (command[0], action[0] if action else None) in (
-            ("graph", "list-nodes"),
-            ("graph", "tree"),
-            ("session", "verify-audit"),
-        ):
+        if action and (command[0] == "graph" or action[0] == "verify-audit"):
             argv = (
                 root_options
+                + group_options
                 + command[:1]
                 + action[:1]
-                + (group_options + root_session + group_session + action[1:])
+                + root_session
+                + group_session
+                + action[1:]
             )
 
     subcmd_idx = -1
@@ -678,7 +713,7 @@ def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
     rest = argv[subcmd_idx + 1 :]
 
     # Hoist boolean flags (-j, --json, -v, --verbose) appearing before sub-actions to preserve symmetry
-    if subcmd in ("session", "tool", "graph", "telemetry", "drift") and rest:
+    if subcmd in ("session", "tool", "telemetry", "drift") and rest:
         hoisted_flags = []
         cleaned_rest = []
         for t in rest:
@@ -816,7 +851,15 @@ def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
             return prefix + rest
 
     elif subcmd == "graph":
-        if rest and rest[0] in ("list-nodes", "prune", "search", "belief", "crown-jewels"):
+        if rest and rest[0] in (
+            "list-nodes",
+            "prune",
+            "search",
+            "belief",
+            "attack-path",
+            "blast-radius",
+            "crown-jewels",
+        ):
             sub_action = rest[0]
             sub_prefix = [sub_action]
             sub_rest = rest[1:]
@@ -825,6 +868,9 @@ def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
             idx = 0
             while idx < len(sub_rest):
                 token = sub_rest[idx]
+                if token == "--":
+                    new_sub_rest.extend(sub_rest[idx:])
+                    break
                 if token in ("-s", "--session-id", "--session"):
                     if idx + 1 < len(sub_rest):
                         sess_val = sub_rest[idx + 1]
@@ -840,45 +886,7 @@ def normalize_cli_args(argv: Optional[List[str]] = None) -> List[str]:
                 return prefix + sub_prefix + [sess_val] + new_sub_rest
             return prefix + rest
         elif rest and rest[0] == "export":
-            sub_prefix = [rest[0]]
-            sub_rest = rest[1:]
-            sess_val = None
-            out_val = None
-            new_sub_rest = []
-            idx = 0
-            while idx < len(sub_rest):
-                token = sub_rest[idx]
-                if token in ("-s", "--session-id", "--session"):
-                    if idx + 1 < len(sub_rest):
-                        sess_val = sub_rest[idx + 1]
-                        idx += 2
-                        continue
-                elif token.startswith("--session-id=") or token.startswith("--session="):
-                    sess_val = token.split("=", 1)[1]
-                    idx += 1
-                    continue
-                elif token in ("-o", "--output"):
-                    if idx + 1 < len(sub_rest):
-                        out_val = sub_rest[idx + 1]
-                        idx += 2
-                        continue
-                elif token.startswith("--output="):
-                    out_val = token.split("=", 1)[1]
-                    idx += 1
-                    continue
-                new_sub_rest.append(token)
-                idx += 1
-            pos = [t for t in new_sub_rest if not t.startswith("-")]
-            opts = [t for t in new_sub_rest if t.startswith("-")]
-            if sess_val and out_val:
-                return prefix + sub_prefix + [sess_val] + opts + ["-o", out_val]
-            elif sess_val and len(pos) == 1:
-                return prefix + sub_prefix + [sess_val] + opts + ["-o", pos[0]]
-            elif len(pos) == 2 and not out_val:
-                return prefix + sub_prefix + [pos[0]] + opts + ["-o", pos[1]]
-            elif sess_val:
-                return prefix + sub_prefix + [sess_val] + new_sub_rest
-            return prefix + rest
+            return prefix + rest[:1] + _normalize_graph_export_args(rest[1:])
 
     elif subcmd == "drift":
         if rest and rest[0] in ("export-baseline", "audit"):

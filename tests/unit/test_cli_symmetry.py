@@ -7,6 +7,57 @@ import pytest
 from ether.cli.commands.telemetry import handle_telemetry_snapshot
 from ether.cli.context import CliContext
 from ether.cli.router import build_parser, main, normalize_cli_args
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("action", "operands", "extra_options"),
+    [
+        ("list-nodes", [], []),
+        ("prune", [], []),
+        ("export", [], ["--encrypt", "--passphrase", "test phrase"]),
+        ("export", ["out.json"], ["--encrypt", "--passphrase", "test phrase"]),
+        ("import", ["in.json"], ["--passphrase", "test phrase"]),
+        ("search", ["fixture query"], []),
+        ("belief", [], []),
+        ("attack-path", ["first", "second"], []),
+        ("blast-radius", ["first"], []),
+        ("crown-jewels", [], []),
+        ("tree", [], []),
+    ],
+)
+def test_graph_session_option_placement(action, operands, extra_options):
+    parser = build_parser()
+    common = ["--data-dir", "/fixture", "--db", ":memory:", "-j"]
+    session = ["-s", "selected"]
+    trailing = [*operands, *extra_options]
+    expected = parser.parse_args(
+        normalize_cli_args([*common, "graph", action, *session, *trailing])
+    )
+    assert (getattr(expected, "session_id_opt", None) or expected.session_id) == "selected"
+    if action == "export":
+        assert expected.output == (operands[0] if operands else None)
+        assert expected.passphrase == "test phrase"
+    for argv in (
+        [*session, *common, "graph", action, *trailing],
+        ["graph", *session, *common, action, *trailing],
+        ["graph", action, *trailing, *common, "--session=selected"],
+    ):
+        assert parser.parse_args(normalize_cli_args(argv)) == expected
+
+
+@pytest.mark.fast
+def test_run_session_option_placement_preserves_tool_flags():
+    parser = build_parser()
+    common = ["--data-dir", "/fixture", "--db", ":memory:", "-j"]
+    command = ["run", "fixture", "192.0.2.1", "--flags=-s tool-argument"]
+    before = parser.parse_args(normalize_cli_args([*common, "-s", "selected", *command]))
+    after = parser.parse_args(normalize_cli_args([*command, *common, "--session=selected"]))
+    assert before == after
+    assert before.session_id == "selected"
+    assert before.flags == "-s tool-argument"
+
+
 from ether.graph.store import GraphStore
 from ether.schemas.network import NetworkHost
 

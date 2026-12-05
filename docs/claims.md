@@ -21,7 +21,7 @@ Verdicts:
 |---|---|---|---|---|---|
 | 1 | "98%" / ">98.4%" token reduction | `README.md` 50, 76, 116, 329, 350, 359; `docs/README.md` 18; `docs/explanation/architecture.md` 83; `docs/tutorials/quickstart.md` 193; `src/ether/mcp/server.py` 91; `docs/benchmarks/README.md` 67 | Benchmark runs 4–6 report **0.0%** (raw 36 B vs diff 1,801–1,877 B). The checkpoint passed on `diff_bytes > 0`, not on a reduction target. | **UNPROVEN** | Removed from public docs; tracked in #31. |
 | 2 | "Sub-millisecond" vector search | `README.md` 49, 101; `docs/explanation/architecture.md` 80; `docs/benchmarks/README.md` 11 | `docs/benchmarks/README.md` 17 measures **4.40 ms** for 384-dim k-NN. | **FALSE** | Replaced with "low-millisecond". |
-| 3 | "100% feature and schema parity" CLI ↔ MCP | `README.md` 345 | No parity test exists; the surfaces differ (CLI has commands MCP does not, and vice versa). | **UNPROVEN** | Softened to "shared schemas"; tracked in #58. |
+| 3 | "100% feature and schema parity" CLI ↔ MCP | `README.md` 345 | The [CLI and MCP inventory](#cli-and-mcp-inventory) verifies differences in exposed operations and response formats. | **FALSE** | README describes shared finding schemas and links to the verified inventory (#58). |
 | 4 | "100% containment" of SSRF/IMDS | `README.md` 347, 360 | `SAFE` inspects argv tokens (`gateway/gate.py`); network namespaces are opt-in (`config.py:privilege_use_netns`). DNS rebinding, redirects, proxies, and tool-internal resolution are out of scope. | **OVERCLAIM** | Qualified as a guardrail; tracked in #27 and #50. |
 | 5 | "100% test coverage" | `ROADMAP.md` 53 | Actual: **77.0%** branch coverage (543 tests: unit + integration + security, 2026-11-29). | **FALSE** | Removed with the roadmap rewrite. |
 | 6 | "Full regression suite under 10 seconds" | `ROADMAP.md` 886 | Actual: **64 s** for 551 tests (`pytest tests/ -q`, 2026-11-29). | **FALSE** | Removed with the roadmap rewrite. |
@@ -38,7 +38,7 @@ Verdicts:
 | # | Claim | Where it appears | Evidence | Verdict | Scope |
 |---|---|---|---|---|---|
 | 13 | 36 registered adapters | `README.md` 166, 370; `docs/benchmarks/README.md` 85 | 36 `tools/*/manifest.toml` files. | **PROVEN** | Count only; per-adapter quality varies. |
-| 14 | 18 MCP tools | `README.md` 203; `docs/benchmarks/README.md` 85 | Run 6 report; MCP server surface. | **PROVEN** | Count only. |
+| 14 | 18 MCP tools | `README.md`; `docs/benchmarks/README.md` 85 | The [CLI and MCP inventory](#cli-and-mcp-inventory) records the runtime tool list. | **PROVEN** | Count only. |
 | 15 | 648 hostile streams, 0% crash | `docs/benchmarks/README.md` 55; `README.md` 361 | `tests/unit/test_parsers/test_fuzz_all_adapters.py` (36 × 18). | **PROVEN** | Parser crash resilience only. |
 | 16 | 0.366 MB RSS delta under a 15 MB flood | `README.md` 352; `docs/benchmarks/README.md` 40 | Benchmark suite. | **PROVEN** | Log buffer only. |
 | 17 | "<10 MB per active job" | `README.md` 44, 71, 92, 326; `docs/explanation/architecture.md` 71, 147 | Ring buffer is byte-bounded (2 MB / 5,000 chunks); benchmark 40. | **PROVEN** | Log buffer only. **Graph queries are separate and currently scale O(N)** — see `ROADMAP.md` M2. |
@@ -46,6 +46,25 @@ Verdicts:
 | 19 | 100% idempotent graph ingestion | `README.md` 364 | PIK property tests; `WriteQueue` ownership test. | **PROVEN** | PIK merge semantics. |
 | 20 | 100% verifiable audit chain | `README.md` 363 | Ed25519 seal + tamper tests (`tests/security/test_adversarial_boundaries.py`). | **PROVEN** | Hash-chain integrity. |
 | 21 | CLI p50 under 2 s | `docs/benchmarks/README.md` 15 | p50 1,300 ms, p95 1,904 ms. | **PROVEN** | Local, warm cache. |
+
+## CLI and MCP inventory
+
+The inventory comes from walking the `argparse` command tree returned by `build_parser()` in `src/ether/cli/router.py` and calling `list_tools()` on the server returned by `create_mcp_server()` in `src/ether/mcp/server.py` with an in-memory `GraphStore`. This checks command and tool registration. The table groups operations by purpose.
+
+| Purpose | CLI | Registered MCP tools |
+|---|---|---|
+| Adapter discovery | `tool list`, `tool search`, `tool info` | `search_tools`, `get_tool_info` |
+| Action lifecycle | `run`, `pipeline`, `kill`, `ps` | `execute_tool`, `execute_pipeline`, `abort_action` |
+| Sessions and audit | `session list`, `session create`, `session verify-audit`, `session close`, `session use` | `manage_session` (list, create, info), `verify_session_audit` |
+| Graph queries | `graph list-nodes`, `graph tree`, `graph search` | `query_graph`, `inspect_entity`, `search_findings_semantic` |
+| Graph storage | `graph prune`, `graph export`, `graph import` | — |
+| Graph analytics | `graph belief`, `graph attack-path`, `graph blast-radius`, `graph crown-jewels` | `get_deception_report`, `get_attack_path`, `get_blast_radius`, `get_crown_jewels` |
+| Telemetry | `telemetry snapshot`, `telemetry diff`, `telemetry health` | `get_telemetry_snapshot`, `get_diff` |
+| Drift | `drift export-baseline`, `drift audit` | `audit_drift` |
+| Logs and reports | `logs`, `report` | `read_action_log` |
+| Local administration | `doctor`, `config show`, `config path`, `config init`, `status`, `mcp` | — |
+
+Finding schemas are shared across the interfaces. Each interface defines its own inputs and output envelope. For example, `graph list-nodes --json` returns a list, while `query_graph` returns an object containing `session_id` and `nodes`. Session pinning, sealing, and graph archive management are CLI operations. MCP includes dedicated entity inspection and supports session inspection through `manage_session`.
 
 ## Targets (not claims)
 
