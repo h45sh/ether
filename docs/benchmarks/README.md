@@ -77,8 +77,69 @@ of all 33 nodes using the same finding fields. The diff must contain both change
 80% smaller than the snapshot. The negative control sends the full snapshot and must fail the
 same threshold at 0% reduction.
 
-This measures incremental graph payload size on a fixed workload. Raw tool output and token
-savings are tracked separately in [the claims ledger](../claims.md).
+This measures incremental graph payload size on a fixed workload. The archived Run 4 and Run 6
+S7 scorecards measured against tool output and awarded full credit while reporting 0.0% reduction.
+The original scorecard generator is absent from the available checkout. The tracked test above is
+the current CI gate. Its 80% threshold applies to the full graph snapshot comparison.
+
+### Archived action payload measurements
+
+These counts come from four completed actions in the same archived AWS evaluation. The database
+retains the captured action output and the saved action JSON contains its graph delta. The stored
+output comes from the session's output history, which lacks a standalone stdout stream. The event
+rows also lack a standalone findings JSON payload, including for actions with a nonzero findings
+count. The table therefore covers two payloads. It excludes MCP transport framing and prompt text.
+
+| Saved action | Reported findings | Stored output (bytes / tokens) | Graph delta (bytes / tokens) | Token change |
+|---|---:|---:|---:|---:|
+| Nmap service detection | 5 | 1,853 / 667 | 1,732 / 696 | 4.3% more |
+| Nuclei exposure sample A | 7 | 127,941 / 46,561 | 2,787 / 1,004 | 97.8% fewer |
+| Nuclei exposure sample B | 8 | 163,266 / 56,071 | 3,341 / 1,242 | 97.8% fewer |
+| Nuclei fast sample | 0 | 0 / 0 | 309 / 107 | — |
+
+An empty output has no percentage baseline. These results apply to the saved actions and the
+`cl100k_base` tokenizer. See the [claims ledger](../claims.md) for the status of the general
+token-reduction claim.
+
+Run the following with the original archive mounted locally. It opens SQLite in read-only mode
+and prints aggregate counts. The measurement used Linux, Python 3.12.12, and `tiktoken` 0.12.0.
+
+```bash
+REPORTS="$PWD/reports/live/aws/run_6agents" \
+  uv run --isolated --no-project --python 3.12.12 --with 'tiktoken==0.12.0' python - <<'PY'
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+import tiktoken
+
+root = Path(os.environ["REPORTS"]).resolve()
+encoder = tiktoken.get_encoding("cl100k_base")
+names = ("nmap_sv.json", "nuclei_80_exposure.json", "nuclei_8080_exposure.json", "nuclei_80_fast.json")
+
+with sqlite3.connect((root / "ether.db").as_uri() + "?mode=ro", uri=True) as db:
+    for name in names:
+        (path,) = root.rglob(name)
+        action = json.loads(path.read_bytes())
+        assert action["status"] == "completed"
+        (row,) = db.execute(
+            "SELECT action_payload, result_payload, finding_json FROM event_log "
+            "WHERE json_valid(action_payload) AND json_extract(action_payload,'$.action_id')=?",
+            (action["action_id"],),
+        ).fetchall()
+        request, result, findings = map(json.loads, row)
+        if name == "nmap_sv.json":
+            assert "-sV" in str(request["params"])
+        output = result["output"]
+        assert "[Log truncated for database storage" not in output
+        delta = json.dumps(action["diff"], separators=(",", ":"))
+        counts = [(len(s.encode("utf-8")), len(encoder.encode_ordinary(s))) for s in (output, delta)]
+        before, after = (pair[1] for pair in counts)
+        savings = round(100 * (before - after) / before, 1) if before else None
+        print(name, action["findings_count"], type(findings).__name__, len(findings), counts, savings)
+PY
+```
 
 ---
 

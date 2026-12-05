@@ -19,7 +19,7 @@ Verdicts:
 
 | # | Claim | Where it appeared | Evidence | Verdict | Action taken |
 |---|---|---|---|---|---|
-| 1 | "98%" / ">98.4%" token reduction | `README.md` 50, 76, 116, 329, 350, 359; `docs/README.md` 18; `docs/explanation/architecture.md` 83; `docs/tutorials/quickstart.md` 193; `src/ether/mcp/server.py` 91; `docs/benchmarks/README.md` 67 | Benchmark runs 4–6 report **0.0%** (raw 36 B vs diff 1,801–1,877 B). The checkpoint passed on `diff_bytes > 0`, not on a reduction target. | **UNPROVEN** | Removed from public docs; tracked in #31. |
+| 1 | "98%" / ">98.4%" token reduction | `README.md` 50, 76, 116, 329, 350, 359; `docs/README.md` 18; `docs/explanation/architecture.md` 83; `docs/tutorials/quickstart.md` 193; `src/ether/mcp/server.py` 91; `docs/benchmarks/README.md` 67 | Historical S7 scorecards passed while reporting **0.0%**. The [archived action measurements](benchmarks/README.md#archived-action-payload-measurements) show that token counts vary by action. | **UNPROVEN** | The general claim remains retired. The archived comparison provides partial evidence for #31. |
 | 2 | "Sub-millisecond" vector search | `README.md` 49, 101; `docs/explanation/architecture.md` 80; `docs/benchmarks/README.md` 11 | `docs/benchmarks/README.md` 17 measures **4.40 ms** for 384-dim k-NN. | **FALSE** | Replaced with "low-millisecond". |
 | 3 | "100% feature and schema parity" CLI ↔ MCP | `README.md` 345 | The [CLI and MCP inventory](#cli-and-mcp-inventory) verifies differences in exposed operations and response formats. | **FALSE** | README describes shared finding schemas and links to the verified inventory (#58). |
 | 4 | "100% containment" of SSRF/IMDS | `README.md` 347, 360 | `SAFE` inspects argv tokens (`gateway/gate.py`); network namespaces are opt-in (`config.py:privilege_use_netns`). DNS rebinding, redirects, proxies, and tool-internal resolution are out of scope. | **OVERCLAIM** | Qualified as a guardrail; tracked in #27 and #50. |
@@ -71,7 +71,7 @@ Finding schemas are shared across the interfaces. Each interface defines its own
 | # | Target | Milestone | Status |
 |---|---|---|---|
 | 22 | 100k nodes; p95 query < 100 ms; diff < 250 ms; snapshot < 1 s; RSS Δ < 50 MB | M2 ([#25](https://github.com/h45sh/ether/issues/25)) | Not measured. Current: 10k nodes → +52 MB, 17.4 s snapshot. |
-| 23 | ≥ 60% measured token reduction on `nmap -sV` | M3 ([#26](https://github.com/h45sh/ether/issues/26)) | Not measured. Current benchmark: 0.0%. |
+| 23 | ≥ 60% measured token reduction on `nmap -sV` | M3 ([#26](https://github.com/h45sh/ether/issues/26)) | One [archived action](benchmarks/README.md#archived-action-payload-measurements) used 4.3% more tokens for the diff than for stored output. The target remains unverified with standalone stdout and findings. |
 | 24 | 0 cross-tenant leaks under the adversarial escape suite | M4 ([#27](https://github.com/h45sh/ether/issues/27)) | Not measured. `SAFE` is currently a guardrail. |
 
 ---
