@@ -121,7 +121,7 @@ def test_preflight_verifier_container_fallback_warning(monkeypatch):
 
         mock_which.side_effect = _mock_which
 
-        report = verifier.verify("mock_missing", target="scanme.nmap.org")
+        report = verifier.verify("mock_missing", target="192.0.2.1")
         assert report.is_valid is True
         assert report.has_warnings is True
         warning_titles = [w.title for w in report.warnings]

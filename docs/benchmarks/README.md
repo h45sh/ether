@@ -80,7 +80,8 @@ same threshold at 0% reduction.
 This measures incremental graph payload size on a fixed workload. The archived Run 4 and Run 6
 S7 scorecards measured against tool output and awarded full credit while reporting 0.0% reduction.
 The original scorecard generator is absent from the available checkout. The tracked test above is
-the current CI gate. Its 80% threshold applies to the full graph snapshot comparison.
+the current CI gate. Its 80% threshold applies to the full graph snapshot comparison. The same
+gate also rejects the byte counts from both archived scorecards and a 79.9% reduction.
 
 ### Archived action payload measurements
 
