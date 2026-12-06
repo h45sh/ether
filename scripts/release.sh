@@ -17,6 +17,11 @@ if [ -z "$NEW_VERSION" ]; then
     exit 1
 fi
 
+if ! command -v uv >/dev/null 2>&1; then
+    echo "[-] Error: uv is required to update and verify the release lockfile." >&2
+    exit 1
+fi
+
 # 1. Cleanliness check
 if [ -n "$(git status --porcelain)" ]; then
     echo "[-] Error: Working tree has uncommitted changes. Please commit or stash first."
@@ -39,10 +44,18 @@ fi
 echo "[*] Step 1/4: Running release preflight verification..."
 ./scripts/release-check.sh
 
-# 3. Bump version in pyproject.toml and .release-please-manifest.json
+# 3. Bump the version and refresh release metadata
 echo "[*] Step 2/4: Updating version to $NEW_VERSION..."
 sed -i "s/^version = \".*\"/version = \"$NEW_VERSION\"/" pyproject.toml
 
+if ! UV_FROZEN=false uv lock --project "$PWD" ||
+    ! UV_FROZEN=false uv lock --project "$PWD" --check; then
+    git restore --worktree -- pyproject.toml uv.lock
+    echo "[-] Error: Could not refresh and verify uv.lock. The version bump was reverted." >&2
+    exit 1
+fi
+
+release_files=(pyproject.toml uv.lock)
 if [ -f .release-please-manifest.json ]; then
     python3 -c "
 import json
@@ -52,11 +65,12 @@ d['.'] = '$NEW_VERSION'
 with open('.release-please-manifest.json', 'w') as f:
     json.dump(d, f, indent=2)
 "
+    release_files+=(.release-please-manifest.json)
 fi
 
 # 4. Commit and Tag
 echo "[*] Step 3/4: Committing version bump and creating git tag v$NEW_VERSION..."
-git add pyproject.toml .release-please-manifest.json
+git add -- "${release_files[@]}"
 git commit -m "chore(release): bump version to $NEW_VERSION"
 git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"
 
