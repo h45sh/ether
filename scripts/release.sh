@@ -48,7 +48,8 @@ echo "[*] Step 1/4: Running release preflight verification..."
 echo "[*] Step 2/4: Updating version to $NEW_VERSION..."
 sed -i "s/^version = \".*\"/version = \"$NEW_VERSION\"/" pyproject.toml
 
-if ! uv lock || ! uv lock --check; then
+if ! UV_FROZEN=false uv lock --project "$PWD" ||
+    ! UV_FROZEN=false uv lock --project "$PWD" --check; then
     git restore --worktree -- pyproject.toml uv.lock
     echo "[-] Error: Could not refresh and verify uv.lock. The version bump was reverted." >&2
     exit 1
