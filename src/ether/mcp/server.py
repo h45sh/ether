@@ -39,12 +39,9 @@ class EtherMCPServer(MCPServer):
         **kwargs: Any,
     ) -> None:
         if "version" not in kwargs:
-            try:
-                import ether
+            from ether import __version__
 
-                kwargs["version"] = ether.__version__
-            except Exception:
-                kwargs["version"] = "0.1.4"
+            kwargs["version"] = __version__
         super().__init__(*args, **kwargs)
         self.auth_token = auth_token
         self.security_middleware = security_middleware

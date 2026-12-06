@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 from mcp import StdioServerParameters
@@ -17,11 +18,12 @@ from ether.registry.loader import _find_bundled_tools_root
 from ether.registry.registry import ToolRegistry
 
 
-async def list_mcp_tools(cli: Path, env: dict[str, str]) -> set[str]:
+async def inspect_mcp_server(cli: Path, env: dict[str, str]) -> tuple[str, set[str]]:
     params = StdioServerParameters(command=str(cli), args=["mcp"], env=env, cwd=Path.cwd())
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-        await session.initialize()
-        return {tool.name for tool in (await session.list_tools()).tools}
+        info = await session.initialize()
+        server_info = getattr(info, "server_info", None) or info.serverInfo
+        return server_info.version, {tool.name for tool in (await session.list_tools()).tools}
 
 
 def main() -> None:
@@ -48,7 +50,15 @@ def main() -> None:
         "PYTHONPATH": str(decoy),
     }
 
-    tools = asyncio.run(asyncio.wait_for(list_mcp_tools(cli, env), timeout=20))
+    metadata_version = version("ether-core")
+    cli_version = subprocess.run(
+        [cli, "--version"], check=True, capture_output=True, text=True, env=env, timeout=20
+    )
+    assert cli_version.stdout.strip() == f"Ether v{metadata_version}", cli_version.stdout
+    assert ether.__version__ == metadata_version
+
+    mcp_version, tools = asyncio.run(asyncio.wait_for(inspect_mcp_server(cli, env), timeout=20))
+    assert mcp_version == metadata_version, mcp_version
     assert {"query_graph", "manage_session"} <= tools
 
     strict_env = {**env, "ETHER_PLUGIN_TRUST_MODE": "strict"}
