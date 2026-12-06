@@ -33,7 +33,7 @@ def _package_version() -> str:
         try:
             with pyproject.open("rb") as stream:
                 project = tomllib.load(stream).get("project", {})
-        except (OSError, tomllib.TOMLDecodeError):
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
             return "0+unknown"
         if isinstance(project, dict) and project.get("name") == "ether-core":
             source_version = project.get("version")

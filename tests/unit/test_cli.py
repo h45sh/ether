@@ -238,12 +238,15 @@ def test_cli_version(capsys):
 
 
 @pytest.mark.fast
-def test_cli_version_from_source_without_installed_metadata(tmp_path):
+@pytest.mark.parametrize(
+    ("pyproject", "expected"),
+    [(b'[project]\nname = "ether-core"\nversion = "9.8.7"\n', "9.8.7"), (b"\xff", "0+unknown")],
+    ids=["checkout-version", "unreadable-version"],
+)
+def test_cli_version_from_source_without_installed_metadata(tmp_path, pyproject, expected):
     repo = Path(__file__).resolve().parents[2]
     shutil.copytree(repo / "src" / "ether", tmp_path / "src" / "ether")
-    (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "ether-core"\nversion = "9.8.7"\n', encoding="utf-8"
-    )
+    (tmp_path / "pyproject.toml").write_bytes(pyproject)
     result = subprocess.run(
         [
             sys.executable,
@@ -268,12 +271,13 @@ with patch('importlib.metadata.version', version):
 """,
         ],
         cwd=tmp_path,
+        env={"HOME": str(tmp_path), "ETHER_DATA_DIR": str(tmp_path / ".ether")},
         check=True,
         capture_output=True,
         text=True,
         timeout=15,
     )
-    assert result.stdout == "Ether v9.8.7\n"
+    assert result.stdout == f"Ether v{expected}\n"
 
 
 def test_cli_doctor(tmp_path, capsys):
