@@ -1,7 +1,11 @@
 """Unit tests for Ether headless CLI router and subcommands."""
 
 import json
+import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
 import aiosqlite
@@ -231,6 +235,49 @@ def test_cli_version(capsys):
     assert exc.value.code == 0
     captured = capsys.readouterr()
     assert "Ether v" in captured.out
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("pyproject", "expected"),
+    [(b'[project]\nname = "ether-core"\nversion = "9.8.7"\n', "9.8.7"), (b"\xff", "0+unknown")],
+    ids=["checkout-version", "unreadable-version"],
+)
+def test_cli_version_from_source_without_installed_metadata(tmp_path, pyproject, expected):
+    repo = Path(__file__).resolve().parents[2]
+    shutil.copytree(repo / "src" / "ether", tmp_path / "src" / "ether")
+    (tmp_path / "pyproject.toml").write_bytes(pyproject)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import importlib.metadata
+import sys
+from unittest.mock import patch
+
+lookup = importlib.metadata.version
+
+def version(name):
+    if name == 'ether-core':
+        raise importlib.metadata.PackageNotFoundError(name)
+    return lookup(name)
+
+sys.path.insert(0, 'src')
+with patch('importlib.metadata.version', version):
+    from ether.cli.router import main
+    main(['--version'])
+""",
+        ],
+        cwd=tmp_path,
+        env={"HOME": str(tmp_path), "ETHER_DATA_DIR": str(tmp_path / ".ether")},
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.stdout == f"Ether v{expected}\n"
 
 
 def test_cli_doctor(tmp_path, capsys):

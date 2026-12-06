@@ -1,5 +1,9 @@
 """Ether: Reactive process supervisor and graph telemetry engine for security tools."""
 
+import tomllib
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
 from ether.common.exceptions import EtherError
 from ether.common.scope import EngagementScope, ScopeValidator
 from ether.common.session_sealer import SessionSealer
@@ -19,12 +23,26 @@ from ether.schemas.base import BaseFinding
 from ether.sdk import Ether
 from ether.services.execution import SupervisedExecutionService
 
-try:
-    from importlib.metadata import PackageNotFoundError, version
 
-    __version__ = version("ether-core")
-except (PackageNotFoundError, ImportError):
-    __version__ = "0.1.4"
+def _package_version() -> str:
+    try:
+        return version("ether-core")
+    except PackageNotFoundError:
+        # A source checkout can be imported before a wheel or editable install exists.
+        pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+        try:
+            with pyproject.open("rb") as stream:
+                project = tomllib.load(stream).get("project", {})
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            return "0+unknown"
+        if isinstance(project, dict) and project.get("name") == "ether-core":
+            source_version = project.get("version")
+            if isinstance(source_version, str):
+                return source_version
+        return "0+unknown"
+
+
+__version__ = _package_version()
 
 __all__ = [
     "ActionGateway",
